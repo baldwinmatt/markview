@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
@@ -379,7 +379,11 @@ async function main() {
   const profile = join(work, 'profile');
   const file = join(work, 'mermaid.md');
   await writeFile(file, fixture);
-  const server = spawn(cli, [mode, '--port', '0', file], { cwd: work });
+  const notices = execFileSync(cli, ['--third-party-notices'], { cwd: work, encoding: 'utf8' });
+  assert.match(notices, /Third-party notices for the Mermaid browser bundle/);
+  const server = spawn(cli, [
+    mode, ...(reviewMode ? ['--no-open'] : []), '--port', '0', file,
+  ], { cwd: work });
   const browser = spawn(chrome, [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu',
     '--disable-background-networking', '--remote-debugging-port=0',
@@ -402,6 +406,7 @@ async function main() {
     }, `Markview did not publish its URL`);
     session = await browserSession(browser, profile);
     const requests = [];
+    const responses = new Map();
     const securityMessages = [];
     const held = [];
     const network = { failRefresh: false };
@@ -411,6 +416,7 @@ async function main() {
       await session.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId);
     }
     session.on('Network.requestWillBeSent', ({ request }) => requests.push(request.url));
+    session.on('Network.responseReceived', ({ response }) => responses.set(response.url, response.status));
     session.on('Log.entryAdded', ({ entry }) => {
       if (entry.source === 'security') securityMessages.push(entry.text);
     });
@@ -480,6 +486,9 @@ async function main() {
     }
     await verifyRefresh(session, file, reviewMode, network);
     await verifyFirstFenceAfterRefresh(session, file, origin);
+    for (const asset of ['mermaid-page.js', 'mermaid.js', 'mermaid-frame.js']) {
+      assert.equal(responses.get(origin + '/_markview/mermaid/' + asset), 200, asset + ' did not load locally');
+    }
     assert.deepEqual(requests.filter(url => /^(?:https?|file):/.test(url) && !url.startsWith(origin + '/')), []);
     assert.ok(!requests.some(url => url.includes('/_markview/diagram-icon.png')));
     assert.deepEqual(securityMessages, []);

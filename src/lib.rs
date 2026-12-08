@@ -519,6 +519,7 @@ pub struct Cli {
     pub open: bool,
     pub daemon: bool,
     pub help: bool,
+    pub third_party_notices: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -549,12 +550,14 @@ impl Cli {
         let mut open = false;
         let mut daemon = false;
         let mut help = false;
+        let mut third_party_notices = false;
         let mut saw_width = false;
         let mut args = args.into_iter().map(Into::into);
 
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "-h" | "--help" => help = true,
+                "--third-party-notices" => third_party_notices = true,
                 "--annotations" => annotations = true,
                 "--include-resolved" => include_resolved = true,
                 "--annotate" => annotate = true,
@@ -698,6 +701,7 @@ impl Cli {
             open,
             daemon,
             help,
+            third_party_notices,
         })
     }
 }
@@ -766,6 +770,8 @@ Serve options:
       --daemon           Run the server in the background and return immediately;
                          logs go to .markview-serve-<PORT>.log in the current directory
 
+      --third-party-notices
+                         Print bundled Mermaid licenses and notices
   -h, --help             Show this help
 
 The server binds to 127.0.0.1, serves only the listed documents and the assets

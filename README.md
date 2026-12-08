@@ -75,6 +75,19 @@ For directory collections, `/` chooses the top-level `README.md`, then `index.md
 
 On daemon startup failure, read the log path printed by the launcher with `cat`, report that underlying error, and remove the failed log. Daemon children retain their concrete `--port` in process arguments; foreground processes may omit it or show `0`, so read their startup banner for the actual port. Unix daemons inherit the bound listener, keeping the selected port reserved throughout startup.
 
+### Mermaid diagrams
+
+A fenced `mermaid` block renders as a static diagram in `--serve` and
+`--review`. The renderer is bundled with the CLI, so rendering works offline.
+The source is visible while rendering is pending. If a fence fails, Markview
+shows the source and a short diagnostic at that fence. Edits trigger a new
+render on live refresh.
+
+In review pages, use **Comment on diagram** to attach a comment to the whole
+fence. Use **Show source** to select specific Mermaid text or comment on a
+selection that crosses the fence. Run `markview --third-party-notices` for the
+bundled licenses and notices.
+
 ### Request a collection verdict
 
 ```sh

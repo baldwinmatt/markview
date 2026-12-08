@@ -27,6 +27,12 @@ jobs:
         run: cargo test --bin markview review_browser_harness -- --nocapture
         env:
           MARKVIEW_REQUIRE_BROWSER: 1
+      - name: Installed CLI Mermaid browser suite with loopback only
+        run: |
+          installation=$(mktemp -d "$RUNNER_TEMP/markview-install.XXXXXX")
+          trap 'rm -rf "$installation"' EXIT
+          cargo install --locked --path . --root "$installation"
+          sh tests/mermaid-offline.sh "$installation/bin/markview"
 
   macos-gui:
     name: macOS GUI checks

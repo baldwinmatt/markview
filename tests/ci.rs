@@ -77,3 +77,16 @@ fn browser_harness_runs_in_ci_and_from_the_makefile() {
         fs::read_to_string("docs/architecture.md").expect("read docs/architecture.md");
     assert!(architecture.contains("make test-browser"));
 }
+
+#[test]
+fn ci_checks_the_installed_mermaid_cli_in_both_modes_offline() {
+    let workflow = fs::read_to_string(".github/workflows/ci.yml").expect("read CI workflow");
+    assert!(workflow.contains("cargo install --locked --path . --root"));
+    assert!(workflow.contains("tests/mermaid-offline.sh"));
+
+    let gate = fs::read_to_string("tests/mermaid-offline.sh").expect("read the offline gate");
+    assert!(gate.contains("unshare --net"));
+    assert!(gate.contains("ip link set lo up"));
+    assert!(gate.contains("mermaid.browser.cjs"));
+    assert!(gate.contains("--review"));
+}

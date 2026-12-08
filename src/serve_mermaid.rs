@@ -1,5 +1,12 @@
 //! Embedded assets for the sandboxed Mermaid renderer in served pages.
 
+pub const NOTICES: &str = concat!(
+    "Mermaid license\n\n",
+    include_str!("../assets/mermaid/LICENSE"),
+    "\n",
+    include_str!("../assets/mermaid/THIRD_PARTY_NOTICES"),
+);
+
 const ASSETS: [(&str, &str); 3] = [
     (
         "/_markview/mermaid/mermaid.js",

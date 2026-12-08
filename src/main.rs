@@ -48,6 +48,10 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
         return Ok((help().to_owned(), ExitCode::SUCCESS));
     }
 
+    if cli.third_party_notices {
+        return Ok((serve_mermaid::NOTICES.to_owned(), ExitCode::SUCCESS));
+    }
+
     if cli.annotations {
         return list_annotations(&cli.inputs, cli.include_resolved);
     }

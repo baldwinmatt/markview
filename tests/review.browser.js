@@ -93,7 +93,7 @@
 
     // The served page's own shortcuts would answer the keys pressed below.
     // Turn them off whatever preference an earlier run left in this profile.
-    const servedShortcuts = document.querySelector('.markview-review-toolbar label:last-child input');
+    const servedShortcuts = document.querySelector('.markview-review-shortcut-controls input');
     if (servedShortcuts.checked) servedShortcuts.click();
     const mount = document.createElement('aside');
     document.body.append(mount);
@@ -136,6 +136,16 @@
     require(press('k') && focused() === 'a4', 'Resolved card was not visible to keyboard navigation');
     shortcuts.click();
     require(!press('j') && !press('c'), 'Shortcuts still ran while disabled');
+    const helpButton = mount.querySelector('.markview-review-shortcut-controls button');
+    const shortcutHelp = mount.querySelector('.markview-review-shortcut-help');
+    require(getComputedStyle(shortcutHelp).display === 'none', 'Shortcut help started open');
+    helpButton.dispatchEvent(new PointerEvent('pointerenter', {pointerType: 'mouse'}));
+    require(getComputedStyle(shortcutHelp).display !== 'none', 'Hover did not show shortcut help');
+    helpButton.focus();
+    helpButton.click();
+    mount.querySelector('.markview-review-toolbar').dispatchEvent(new PointerEvent('pointerleave'));
+    require(!shortcutHelp.hidden && !shortcuts.checked, 'Opening shortcut help changed the preference or failed to keep the help open');
+    require(press('Escape') && shortcutHelp.hidden && document.activeElement === helpButton, 'Escape did not close shortcut help and keep focus');
     shortcuts.click();
     for (const options of [{isComposing: true}, {repeat: true}, {shiftKey: true}, {ctrlKey: true}]) {
       require(!press('j', document.body, options), 'A composing, repeated, or modified event was consumed');

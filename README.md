@@ -272,6 +272,8 @@ Single-key shortcuts are on by default in the browser and macOS Preview.
 Use the **Single-key shortcuts** toggle in the annotations panel to turn
 them off. The browser remembers the choice for its current origin. The
 macOS app saves it in its preferences.
+Hover over the **?** next to the toggle or activate it to see the shortcuts,
+even when they are off.
 
 | Key | Action |
 | --- | --- |

@@ -69,6 +69,8 @@ function markviewReviewSelection(root, selection, points) {
   return {quote, start, end};
 }
 
+let markviewShortcutHelpId = 0;
+
 function createMarkviewReview(root, mount, submit, {
   reveal = () => {}, shortcuts = true, saveShortcuts = () => {}, shortcutsBlocked = () => false
 } = {}) {
@@ -115,9 +117,40 @@ function createMarkviewReview(root, mount, submit, {
   const shortcutsToggle = element('input');
   shortcutsToggle.type = 'checkbox';
   shortcutsToggle.checked = shortcuts;
-  shortcutsLabel.title = 'J/K navigate, C comments, E edits, R resolves or reopens';
   shortcutsLabel.append(shortcutsToggle, ' Single-key shortcuts');
   shortcutsToggle.addEventListener('change', () => saveShortcuts(shortcutsToggle.checked));
+  const shortcutControls = element('div', 'markview-review-shortcut-controls');
+  const shortcutHelp = element('ul', 'markview-review-shortcut-help');
+  const helpId = 'markview-shortcut-help-' + ++markviewShortcutHelpId;
+  shortcutHelp.setAttribute('id', helpId);
+  const helpButton = button('?', () => {
+    helpPinned = !helpPinned;
+    showShortcutHelp(helpPinned);
+  });
+  helpButton.setAttribute('aria-label', 'Single-key shortcuts help');
+  helpButton.setAttribute('aria-controls', helpId);
+  let helpPinned = false;
+  function showShortcutHelp(visible) {
+    shortcutHelp.hidden = !visible;
+    helpButton.setAttribute('aria-expanded', String(visible));
+  }
+  for (const [keys, action] of [
+    ['j / k', 'Move to the next or previous visible comment.'],
+    ['c', 'Comment on the selection or the whole document.'],
+    ['e', 'Edit the focused comment.'],
+    ['r', 'Resolve or reopen the focused comment.'],
+    ['Escape', 'Cancel the composer or clear the focused comment.'],
+  ]) {
+    const item = element('li');
+    item.append(element('kbd', '', keys), ' — ', action);
+    shortcutHelp.append(item);
+  }
+  showShortcutHelp(false);
+  helpButton.addEventListener('pointerenter', event => {
+    if (event.pointerType !== 'touch') showShortcutHelp(true);
+  });
+  toolbar.addEventListener('pointerleave', () => showShortcutHelp(helpPinned));
+  shortcutControls.append(shortcutsLabel, helpButton);
   whole.title = 'Comment on document (C)';
   const composer = element('form', 'markview-review-composer');
   const quote = element('blockquote');
@@ -157,7 +190,7 @@ function createMarkviewReview(root, mount, submit, {
   selectionNote.setAttribute('role', 'status');
   actions.append(save, cancel, retry);
   composer.append(quote, labels, body, actions);
-  toolbar.append(count, whole, resolvedLabel, shortcutsLabel);
+  toolbar.append(count, whole, resolvedLabel, shortcutControls, shortcutHelp);
   panel.append(toolbar, composer, message, cards);
   mount.append(panel);
   document.body.append(selectionButton, selectionNote);
@@ -573,6 +606,9 @@ function createMarkviewReview(root, mount, submit, {
     const focused = cards.contains(card) ? card : null;
     if (event.key === 'Escape' && focused) {
       panel.focus({preventScroll: true});
+    } else if (event.key === 'Escape' && !shortcutHelp.hidden && (!helpPinned || toolbar.contains(active))) {
+      helpPinned = false;
+      showShortcutHelp(false);
     } else if (!shortcutsToggle.checked) {
       return;
     } else if (event.key === 'j' || event.key === 'k') {

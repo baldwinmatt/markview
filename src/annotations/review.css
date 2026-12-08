@@ -32,6 +32,22 @@ body > .markview-review {
   cursor: pointer;
 }
 .markview-review button:disabled { opacity: 0.55; cursor: default; }
+.markview-review-shortcut-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.markview-review-shortcut-help {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  list-style: none;
+  border: 1px solid var(--rule, #8886);
+  border-radius: 5px;
+  background: var(--bg, white);
+}
+.markview-review-shortcut-help li + li { margin-top: 0.25em; }
 .markview-review-card {
   border-top: 1px solid var(--rule, #8886);
   margin-top: 0.75rem;

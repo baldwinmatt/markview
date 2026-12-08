@@ -797,7 +797,7 @@ test('a read-only page lists comments without any way to change them', async () 
   const card = panel.querySelector('.markview-review-card');
   assert.equal(card.querySelector('.markview-review-label').textContent, 'a1 · Lines 2–3 · Intro > Scope · Detached');
   assert.equal(card.querySelector('blockquote').textContent, 'quoted');
-  assert.deepEqual(panel.querySelectorAll('button').filter(button => button.visible), []);
+  assert.deepEqual(panel.querySelectorAll('button').filter(button => button.visible).map(button => button.textContent), ['?']);
   assert.equal(panel.querySelector('form').visible, false);
 });
 
@@ -1076,10 +1076,41 @@ test('shortcuts are inactive without a document or while the host says so, and n
   for (const key of ['j', 'k', 'c', 'e', 'r']) assert.equal(press(page, key), false, key);
 });
 
+test('shortcut help can be previewed and opened with shortcuts disabled', () => {
+  const saved = [];
+  const page = shortcutPage(true, true, {shortcuts: false, saveShortcuts: enabled => saved.push(enabled)});
+  const toggle = page.toggle('Single-key shortcuts');
+  const button = page.button('?');
+  const help = page.find('.markview-review-shortcut-help');
+  const toolbar = page.find('.markview-review-toolbar');
+  assert.equal(button.getAttribute('aria-controls'), help.getAttribute('id'));
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(help.hidden, true);
+  assert.deepEqual(help.querySelectorAll('kbd').map(key => key.textContent), ['j / k', 'c', 'e', 'r', 'Escape']);
+
+  button.dispatchEvent({type: 'pointerenter', pointerType: 'mouse'});
+  assert.equal(help.hidden, false);
+  toolbar.dispatchEvent({type: 'pointerleave'});
+  assert.equal(help.hidden, true);
+
+  button.focus();
+  button.click();
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  toolbar.dispatchEvent({type: 'pointerleave'});
+  assert.equal(help.hidden, false);
+  assert.ok(press(page, 'Escape'));
+  assert.equal(help.hidden, true);
+  focused(page, button);
+  button.click();
+  button.click();
+  assert.equal(help.hidden, true);
+  assert.equal(toggle.checked, false);
+  assert.deepEqual(saved, []);
+});
+
 test('the controls that have a shortcut say so in their tooltips', () => {
   const page = shortcutPage();
   assert.equal(page.button('Comment on document').title, 'Comment on document (C)');
-  assert.equal(page.toggle('Single-key shortcuts').parentNode.title, 'J/K navigate, C comments, E edits, R resolves or reopens');
   const buttons = page.card('a1').querySelectorAll('button');
   assert.deepEqual(buttons.map(button => [button.textContent, button.title || null]),
     [['Edit', 'Edit (E)'], ['Resolve', 'Resolve (R)'], ['Delete', null]]);

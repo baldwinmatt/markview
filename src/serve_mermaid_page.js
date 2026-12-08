@@ -48,6 +48,29 @@
   async function renderFence(code) {
     const source = code.parentElement;
     const fence = source.closest('.markview-code-block') || source;
+    const review = fence.closest('main[data-source-revision]');
+    let controls;
+    let toggle;
+    if (review) {
+      fence.setAttribute('data-markview-mermaid-source', '');
+      controls = document.createElement('div');
+      controls.className = 'markview-mermaid-controls';
+      controls.setAttribute('data-markview-review-exclude', '');
+      toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.hidden = true;
+      toggle.textContent = 'Show source';
+      toggle.setAttribute('aria-expanded', 'false');
+      const comment = document.createElement('button');
+      comment.type = 'button';
+      comment.textContent = 'Comment on diagram';
+      comment.disabled = true;
+      comment.dataset.markviewMermaidComment = /[^\p{White_Space}]/u.test(code.textContent) ? 'available' : 'empty';
+      const attached = document.createElement('span');
+      attached.setAttribute('data-markview-mermaid-comments', '');
+      controls.append(toggle, comment, attached);
+      fence.before(controls);
+    }
     const result = await renderSource(code.textContent);
     if (!fence.isConnected) return;
     if (typeof result.svg === 'string') {
@@ -61,8 +84,18 @@
       try {
         await diagram.decode();
         if (!fence.isConnected) return;
-        fence.before(diagram);
+        (controls || fence).before(diagram);
         fence.hidden = true;
+        if (toggle) {
+          toggle.hidden = false;
+          toggle.addEventListener('click', () => {
+            fence.hidden = !fence.hidden;
+            toggle.textContent = fence.hidden ? 'Show source' : 'Hide source';
+            toggle.setAttribute('aria-expanded', String(!fence.hidden));
+            review.dispatchEvent(new Event('markview-mermaid-visibility'));
+          });
+          review.dispatchEvent(new Event('markview-mermaid-visibility'));
+        }
         return;
       } catch {
         result.error = 'Mermaid diagram output could not be displayed.';
@@ -74,7 +107,9 @@
     fence.after(diagnostic);
   }
 
-  for (const code of document.querySelectorAll('main pre > code.language-mermaid')) {
+  const main = document.querySelector('main');
+  for (const code of main.querySelectorAll('pre > code.language-mermaid')) {
     void renderFence(code);
   }
+  main.dispatchEvent(new Event('markview-mermaid-visibility'));
 })();

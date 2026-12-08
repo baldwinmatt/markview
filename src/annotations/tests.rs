@@ -15,7 +15,7 @@ fn selection(source: &str, quote: &str, range: Range<usize>, body: &str) -> Oper
     Operation::Add {
         body: body.to_owned(),
         selection: Some(Selection {
-            quote: quote.to_owned(),
+            quote: Some(quote.to_owned()),
             range,
         }),
         revision: Some(source_revision(source)),
@@ -1179,7 +1179,7 @@ fn a_source_that_changes_between_the_check_and_the_lock_is_rejected_alike() {
         let add = |revision: String| Operation::Add {
             body: "Note".to_owned(),
             selection: text.then(|| Selection {
-                quote: "second".to_owned(),
+                quote: Some("second".to_owned()),
                 range: 8..14,
             }),
             revision: Some(revision),
@@ -1271,7 +1271,7 @@ fn a_stale_add_is_refused_before_anything_is_created() {
             Operation::Add {
                 body: "Note".to_owned(),
                 selection: (text == 1).then(|| Selection {
-                    quote: "second".to_owned(),
+                    quote: Some("second".to_owned()),
                     range: 8..14,
                 }),
                 revision: Some(source_revision("stale")),

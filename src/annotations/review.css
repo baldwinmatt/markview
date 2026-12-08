@@ -22,7 +22,7 @@ body > .markview-review {
   align-items: center;
   gap: 0.45rem;
 }
-.markview-review button, .markview-review-selection {
+.markview-review button, .markview-review-selection, .markview-mermaid-controls button {
   border: 1px solid var(--rule, #8886);
   background: var(--bg, white);
   color: var(--fg, #222);
@@ -31,7 +31,7 @@ body > .markview-review {
   font: inherit;
   cursor: pointer;
 }
-.markview-review button:disabled { opacity: 0.55; cursor: default; }
+.markview-review button:disabled, .markview-mermaid-controls button:disabled { opacity: 0.55; cursor: default; }
 .markview-review-shortcut-controls {
   display: inline-flex;
   align-items: center;
@@ -152,3 +152,10 @@ body > .markview-review {
   padding: 12px 14px;
 }
 .markview-aside-pane .markview-review button { border-radius: 8px; }
+
+.markview-mermaid-controls, [data-markview-mermaid-comments] {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .4rem;
+}

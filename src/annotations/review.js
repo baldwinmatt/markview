@@ -7,13 +7,13 @@ const markviewReviewBlocks = 'p,h1,h2,h3,h4,h5,h6,blockquote,pre,li,td,th,.footn
 function markviewReviewText(root) {
   const points = [];
   let gap = false;
-  function walk(node) {
+  function walk(node, mermaid = null) {
     if (node.nodeType === 3) {
       let offset = 0;
       for (const scalar of node.data) {
         if (markviewReviewWhitespace.test(scalar)) gap = true;
         else {
-          points.push({node, offset, end: offset + scalar.length, scalar, gap});
+          points.push({node, offset, end: offset + scalar.length, scalar, gap, mermaid});
           gap = false;
         }
         offset += scalar.length;
@@ -21,7 +21,8 @@ function markviewReviewText(root) {
     } else if (node.nodeType === 1 && !node.matches(markviewReviewExcluded)) {
       const block = node.matches(markviewReviewBlocks);
       if (block) gap = true;
-      for (const child of node.childNodes) walk(child);
+      if (node.matches('[data-markview-mermaid-source]')) mermaid = node;
+      for (const child of node.childNodes) walk(child, mermaid);
       if (block) gap = true;
     }
   }
@@ -45,6 +46,19 @@ function markviewReviewSelection(root, selection, points) {
   const range = selection.getRangeAt(0);
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
   points ??= markviewReviewText(root);
+  const offsets = markviewReviewOffsets(points, range);
+  if (!offsets) return null;
+  const {start, end} = offsets;
+  let quote = '';
+  for (let index = start; index < end; index++) {
+    if (points[index].mermaid?.hidden) return {hiddenMermaid: true};
+    if (index > start && points[index].gap) quote += ' ';
+    quote += points[index].scalar;
+  }
+  return {quote, start, end};
+}
+
+function markviewReviewOffsets(points, range) {
   // Points are in document order, so the selected ones form a single run.
   // Find its two ends by bisection: asking the range about every point is
   // quadratic in a large document, because each comparison walks the tree.
@@ -60,13 +74,7 @@ function markviewReviewSelection(root, selection, points) {
   };
   const start = firstIndex(point => range.comparePoint(point.node, point.offset) >= 0);
   const end = firstIndex(point => range.comparePoint(point.node, point.end) > 0);
-  if (start >= end) return null;
-  let quote = '';
-  for (let index = start; index < end; index++) {
-    if (index > start && points[index].gap) quote += ' ';
-    quote += points[index].scalar;
-  }
-  return {quote, start, end};
+  return start < end ? {start, end} : null;
 }
 
 let markviewShortcutHelpId = 0;
@@ -186,7 +194,7 @@ function createMarkviewReview(root, mount, submit, {
   selectionButton.addEventListener('pointerdown', event => event.preventDefault());
   // Shown in place of the Comment button when the selection cannot be used,
   // so the reason appears where the reader is looking.
-  const selectionNote = element('div', 'markview-review-selection-note', 'Select at most 1,000 characters to comment.');
+  const selectionNote = element('div', 'markview-review-selection-note');
   selectionNote.setAttribute('role', 'status');
   actions.append(save, cancel, retry);
   composer.append(quote, labels, body, actions);
@@ -329,13 +337,20 @@ function createMarkviewReview(root, mount, submit, {
       (control || card)?.focus();
     }
   }
-  function tooLong(selection) { return [...selection.quote].length > 1000; }
+  function selectionProblem(selection) {
+    if (selection?.hiddenMermaid) return 'Use Show source before commenting across a Mermaid diagram.';
+    if (selection && [...selection.quote].length > 1000) return 'Select at most 1,000 characters to comment.';
+    return '';
+  }
   // Places the Comment button, or the note that replaces it, at the selection.
   function showSelection(selection) {
-    selectionButton.hidden = !selection || tooLong(selection);
-    selectionNote.hidden = !selection || !tooLong(selection);
-    if (!selection) return;
-    const rect = window.getSelection().getRangeAt(0).getBoundingClientRect();
+    const problem = selectionProblem(selection);
+    selectionButton.hidden = !selection || !!problem;
+    selectionNote.textContent = problem;
+    selectionNote.hidden = !problem;
+    const current = window.getSelection();
+    if (!selection || !current.rangeCount) return;
+    const rect = current.getRangeAt(0).getBoundingClientRect();
     for (const node of [selectionButton, selectionNote]) {
       node.style.left = Math.max(4, Math.min(rect.right, window.innerWidth - 95)) + 'px';
       node.style.top = Math.max(4, rect.top - 34) + 'px';
@@ -343,7 +358,7 @@ function createMarkviewReview(root, mount, submit, {
   }
   function addSelection(selection = markviewReviewSelection(root, window.getSelection(), textPoints()) || selected) {
     if (!key || !canAdd || !selection || pending.has(key)) return false;
-    if (tooLong(selection)) {
+    if (selectionProblem(selection)) {
       showSelection(selection);
       return true;
     }
@@ -381,8 +396,8 @@ function createMarkviewReview(root, mount, submit, {
     const changedSource = draft.source_revision && draft.source_revision !== revision;
     const changedStore = draft.op === 'edit' && review && draft.store_revision !== review.store_revision;
     const busy = pending.has(key);
-    quote.textContent = draft.quote || '';
-    quote.hidden = !draft.quote;
+    quote.textContent = draft.quote || (draft.diagram ? 'Mermaid diagram' : '');
+    quote.hidden = !quote.textContent;
     if (body.value !== draft.body) body.value = draft.body;
     // Readonly keeps keyboard focus on the draft while the request is in flight.
     body.readOnly = busy;
@@ -499,6 +514,26 @@ function createMarkviewReview(root, mount, submit, {
       const range = markviewReviewRange(current, entry.range);
       if (range) ranges.push({id: entry.id, range});
     }
+    for (const control of root.querySelectorAll('[data-markview-mermaid-comment]')) {
+      control.disabled = !writable || !canAdd || control.dataset.markviewMermaidComment !== 'available';
+    }
+    for (const display of root.querySelectorAll('[data-markview-mermaid-comments]')) {
+      const fence = display.parentElement.nextElementSibling;
+      display.replaceChildren();
+      if (!fence?.hidden) continue;
+      for (const {id, range} of ranges) {
+        if (!range.intersectsNode(fence)) continue;
+        const indicator = button('Comment ' + id, () => {
+          const card = cardById(id);
+          if (card) {
+            reveal();
+            card.focus({preventScroll: true});
+            card.scrollIntoView({block: 'nearest'});
+          }
+        });
+        display.append(indicator);
+      }
+    }
     if (globalThis.CSS?.highlights && globalThis.Highlight) {
       CSS.highlights.delete('markview-annotations');
       if (ranges.length) CSS.highlights.set('markview-annotations', new Highlight(...ranges.map(entry => entry.range)));
@@ -593,8 +628,11 @@ function createMarkviewReview(root, mount, submit, {
     const current = review?.source_revision === revision;
     const range = ranges.find(item => item.id === entry.id)?.range ||
       (current && entry.range && markviewReviewRange(textPoints(), entry.range));
-    if (range) range.startContainer.parentElement.scrollIntoView({block: 'center'});
-    else card.scrollIntoView({block: 'nearest'});
+    if (range) {
+      const start = range.startContainer.parentElement;
+      const hiddenFence = start.closest('[data-markview-mermaid-source]');
+      (hiddenFence?.hidden ? hiddenFence.previousElementSibling : start).scrollIntoView({block: 'center'});
+    } else card.scrollIntoView({block: 'nearest'});
   }
   window.addEventListener('keydown', event => {
     if (!key || panel.hidden || deleting || discarding || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
@@ -647,6 +685,16 @@ function createMarkviewReview(root, mount, submit, {
     render();
   });
   root.addEventListener('click', event => {
+    const diagramButton = event.target.closest('[data-markview-mermaid-comment]');
+    if (diagramButton) {
+      const code = diagramButton.parentElement.nextElementSibling?.querySelector('pre > code.language-mermaid');
+      if (!code) return;
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const offsets = markviewReviewOffsets(textPoints(), range);
+      if (offsets) startDraft({op: 'add', diagram: true, ...offsets, source_revision: revision}, {control: diagramButton});
+      return;
+    }
     if (event.target.closest('a') || !window.getSelection().isCollapsed) return;
     const hits = ranges.filter(({range}) => boxes(range).some(rect =>
       event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
@@ -657,11 +705,15 @@ function createMarkviewReview(root, mount, submit, {
       if (card) { reveal(); card.focus({preventScroll: true}); card.scrollIntoView({block: 'nearest'}); }
     }
   });
-  document.addEventListener('selectionchange', () => {
+  function refreshSelection() {
     if (!key || !canAdd) return;
-    const selection = window.getSelection();
-    selected = selection && !selection.isCollapsed ? markviewReviewSelection(root, selection, textPoints()) : null;
+    selected = markviewReviewSelection(root, window.getSelection(), textPoints());
     showSelection(selected);
+  }
+  document.addEventListener('selectionchange', refreshSelection);
+  root.addEventListener('markview-mermaid-visibility', () => {
+    repaint();
+    refreshSelection();
   });
   document.addEventListener('scroll', () => { showSelection(null); paintFallback(); }, true);
   window.addEventListener('resize', paintFallback);

@@ -75,13 +75,18 @@ const fixture = [
   'Copy while rendering',
   '```',
   '',
+  'Before 🚀 naïve',
+  '',
   '```mermaid',
   'flowchart LR',
   '  First --> Second',
   '```',
   '',
+  'After 🐙 café',
+  '',
   '```mermaid',
   'flowchart LR',
+  '  %% ' + 'x'.repeat(1100),
   '  Broken -->',
   '```',
   '',
@@ -104,7 +109,114 @@ const fixture = [
   ]),
 ].join('\n');
 
+async function saveComment(session, body) {
+  await session.evaluate(`(() => {
+    const composer = document.querySelector('.markview-review-composer');
+    const input = composer.querySelector('textarea');
+    input.value = ${JSON.stringify(body)};
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    composer.requestSubmit();
+  })()`);
+  await until(() => session.evaluate(`document.querySelector('.markview-review-cards').textContent.includes(${JSON.stringify(body)})`),
+    'The review comment was not saved');
+}
+
+async function loadReview(session) {
+  return session.evaluate(`fetch('/_markview/annotations?doc=%2Fmermaid.md')
+    .then(response => response.json())`);
+}
+
+async function selectText(session, first, last = first) {
+  await session.evaluate(`(() => {
+    const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const start = nodes.find(node => node.data.includes(${JSON.stringify(first)}));
+    const end = nodes.find(node => node.data.includes(${JSON.stringify(last)}));
+    const range = document.createRange();
+    range.setStart(start, start.data.indexOf(${JSON.stringify(first)}));
+    range.setEnd(end, end.data.indexOf(${JSON.stringify(last)}) + ${last.length});
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+  })()`);
+}
+
+async function commentOnSelection(session, body) {
+  await until(() => session.evaluate("!document.querySelector('.markview-review-selection').hidden"),
+    'The review selection did not expose a Comment button');
+  await session.evaluate("document.querySelector('.markview-review-selection').click()");
+  await saveComment(session, body);
+}
+
+async function verifyReview(session) {
+  const layout = `(() => {
+    const source = [...document.querySelectorAll('main pre > code')].find(code =>
+      code.textContent.includes('First --> Second')).closest('.markview-code-block');
+    const buttons = source.previousElementSibling.querySelectorAll('button');
+    return { source, buttons };
+  })()`;
+  async function clickNearFirstDiagram(label) {
+    await session.evaluate(`[...${layout}.buttons].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
+  }
+  assert.ok(await session.evaluate(`${layout}.source.hidden`));
+  assert.ok(await session.evaluate(`[...${layout}.buttons].some(button => button.textContent === 'Comment a1')`));
+  await clickNearFirstDiagram('Comment a1');
+  assert.equal(await session.evaluate("document.activeElement.dataset.annotation"), 'a1');
+  await clickNearFirstDiagram('Comment on diagram');
+  await saveComment(session, 'Whole diagram comment');
+
+  await selectText(session, 'Before 🚀 naïve');
+  await commentOnSelection(session, 'Before comment');
+  await selectText(session, 'After 🐙 café');
+  await commentOnSelection(session, 'After comment');
+  await selectText(session, 'Before 🚀 naïve', 'After 🐙 café');
+  await until(() => session.evaluate(`(() => {
+    const note = document.querySelector('.markview-review-selection-note');
+    return !note.hidden && note.textContent.includes('Show source');
+  })()`), 'A range crossing hidden source did not prompt the reviewer to show it');
+  await session.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'K', ctrlKey: true, shiftKey: true, bubbles: true
+  }))`);
+  assert.ok(await session.evaluate("document.querySelector('.markview-review-composer').hidden"));
+
+  await clickNearFirstDiagram('Show source');
+  assert.equal(await session.evaluate(`${layout}.source.hidden`), false);
+  assert.ok(await session.evaluate(`[...CSS.highlights.get('markview-annotations')].some(range =>
+    range.toString() === 'First --> Second' && range.getClientRects().length)`));
+  await selectText(session, 'Before 🚀 naïve', 'After 🐙 café');
+  await commentOnSelection(session, 'Across visible source');
+  await clickNearFirstDiagram('Hide source');
+  assert.ok(await session.evaluate(`${layout}.source.hidden`));
+
+  await selectText(session, 'Broken -->');
+  await commentOnSelection(session, 'Failed source selection');
+  assert.ok(await session.evaluate(`[...CSS.highlights.get('markview-annotations')].some(range =>
+    range.toString() === 'Broken -->' && range.getClientRects().length)`));
+  await session.evaluate(`[...document.querySelectorAll('main button')].find(button =>
+    button.textContent === 'Comment on diagram' &&
+    button.parentElement.nextElementSibling?.innerText.includes('Broken -->')).click()`);
+  await saveComment(session, 'Long diagram comment');
+
+  const { annotations } = await loadReview(session);
+  const get = body => annotations.find(entry => entry.body === body);
+  assert.deepEqual(get('Existing source comment').range, [62, 76]);
+  assert.deepEqual(get('Whole diagram comment').range, [51, 76]);
+  assert.equal(get('Whole diagram comment').quote, 'flowchart LR First --> Second');
+  assert.deepEqual(get('Before comment').range, [39, 51]);
+  assert.deepEqual(get('After comment').range, [76, 86]);
+  assert.equal(get('Before comment').quote, 'Before 🚀 naïve');
+  assert.equal(get('After comment').quote, 'After 🐙 café');
+  assert.deepEqual(get('Across visible source').range, [39, 86]);
+  assert.equal(get('Failed source selection').quote, 'Broken -->');
+  assert.equal(get('Long diagram comment').quote, 'flowchart LR %% ' + 'x'.repeat(1100) + ' Broken -->');
+  assert.ok(annotations.every(entry => entry.attached));
+}
+
 async function main() {
+  const reviewMode = process.argv.includes('--review');
+  const mode = reviewMode ? '--review' : '--serve';
   const cli = resolve(process.argv[2] || 'target/debug/markview');
   const chrome = process.env.MARKVIEW_BROWSER || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'chromium');
@@ -112,7 +224,7 @@ async function main() {
   const profile = join(work, 'profile');
   const file = join(work, 'mermaid.md');
   await writeFile(file, fixture);
-  const server = spawn(cli, ['--serve', '--port', '0', file], { cwd: work });
+  const server = spawn(cli, [mode, '--port', '0', file], { cwd: work });
   const browser = spawn(chrome, [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-gpu',
     '--disable-background-networking', '--remote-debugging-port=0',
@@ -171,6 +283,14 @@ async function main() {
     await session.evaluate("document.querySelector('main .markview-copy-code').click()");
     await until(() => session.evaluate("document.querySelector('main .markview-copy-code').textContent === 'Copied'"),
       'Code copy was unavailable while rendering was pending');
+    if (reviewMode) {
+      await until(() => session.evaluate("document.querySelector('.markview-verdict button:enabled')?.textContent === 'Approve'"),
+        'The verdict controls were unavailable while rendering was pending');
+      assert.equal((await loadReview(session)).source_revision,
+        await session.evaluate('document.querySelector("main").dataset.sourceRevision'));
+      await selectText(session, 'First --> Second');
+      await commentOnSelection(session, 'Existing source comment');
+    }
     await until(() => held.length, 'The browser did not request the local diagram loader');
     for (const { requestId, sessionId } of held) {
       await session.send('Fetch.continueRequest', { requestId }, sessionId);
@@ -182,7 +302,7 @@ async function main() {
       diagrams: [...document.querySelectorAll('main img')].map(img => decodeURIComponent(img.src)),
     })`);
     assert.match(page.text, /Broken -->/);
-    assert.match(page.text, /Mermaid error on line 2:/);
+    assert.match(page.text, /Mermaid error on line 3:/);
     assert.equal(page.text.match(/External resources are disabled/g)?.length, 3);
     await session.evaluate("document.querySelector('main img').click()");
     assert.equal(await session.evaluate('location.origin'), origin);
@@ -194,7 +314,14 @@ async function main() {
     assert.deepEqual(requests.filter(url => /^(?:https?|file):/.test(url) && !url.startsWith(origin + '/')), []);
     assert.ok(!requests.some(url => url.includes('/_markview/diagram-icon.png')));
     assert.deepEqual(securityMessages, []);
-    console.log('PASS Mermaid serve browser acceptance');
+    if (reviewMode) {
+      // The isolated renderer has an opaque origin and cannot read the page token.
+      assert.ok(await session.evaluate(`[...document.querySelectorAll('iframe')].some(frame =>
+        frame.sandbox.contains('allow-scripts') && !frame.sandbox.contains('allow-same-origin') &&
+        frame.contentDocument === null)`));
+      await verifyReview(session);
+    }
+    console.log(`PASS Mermaid ${mode} browser acceptance`);
   } finally {
     session?.close();
     await Promise.all([stop(browser), stop(server)]);

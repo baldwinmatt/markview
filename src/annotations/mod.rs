@@ -487,7 +487,8 @@ pub struct Request {
 
 #[derive(Debug)]
 pub struct Selection {
-    quote: String,
+    // An omitted quote is for a complete Mermaid fence, verified in the projection.
+    quote: Option<String>,
     range: Range<usize>,
 }
 
@@ -636,9 +637,15 @@ impl Request {
                     fields.remove("quote"),
                     fields.remove("start"),
                     fields.remove("end"),
+                    fields.remove("diagram"),
                 ) {
-                    (None, None, None) => None,
-                    (Some(quote), Some(start), Some(end)) if revision.is_some() => {
+                    (None, None, None, None) => None,
+                    (quote, Some(start), Some(end), marker) if revision.is_some() => {
+                        match (quote.as_ref(), marker.as_deref(), policy) {
+                            (Some(_), None, _) | (None, Some("true"), RevisionPolicy::Optional) => {
+                            }
+                            _ => return Err(invalid),
+                        }
                         let start =
                             decimal(&start).ok_or(Error::Invalid("invalid selection start"))?;
                         let end = decimal(&end).ok_or(Error::Invalid("invalid selection end"))?;
@@ -763,16 +770,17 @@ fn validate_add(
 }
 
 fn validate_selection(projection: &TextProjection, selection: &Selection) -> Result<String, Error> {
-    if !projection.matches(
-        selection.range.clone(),
-        &projection::normalized(&selection.quote),
-    ) {
-        return Err(Error::Invalid("selected quote does not match the range"));
+    if let Some(quote) = &selection.quote {
+        if !projection.matches(selection.range.clone(), &projection::normalized(quote)) {
+            return Err(Error::Invalid("selected quote does not match the range"));
+        }
+    } else if !projection.is_mermaid_fence(&selection.range) {
+        return Err(Error::Invalid("selected range is not a full Mermaid fence"));
     }
     let quote = projection
         .quote(selection.range.clone())
         .expect("validated range");
-    if quote.chars().count() > 1_000 {
+    if selection.quote.is_some() && quote.chars().count() > 1_000 {
         return Err(Error::Invalid("selected quote exceeds 1,000 characters"));
     }
     Ok(quote)

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 
 #[derive(Debug)]
 struct Point {
@@ -18,6 +18,7 @@ pub struct TextProjection {
     display: Vec<char>,
     points: Vec<Point>,
     sections: Vec<String>,
+    mermaid_fences: Vec<Range<usize>>,
     /// Where each scalar occurs, built the first time a quote has to be
     /// searched for instead of confirmed at its stored offset.
     occurrences: OnceLock<HashMap<char, Vec<usize>>>,
@@ -54,6 +55,7 @@ impl TextProjection {
             display: Vec::new(),
             points: Vec::new(),
             sections: Vec::new(),
+            mermaid_fences: Vec::new(),
             occurrences: OnceLock::new(),
         };
         let bytes = prepared.as_bytes();
@@ -70,6 +72,7 @@ impl TextProjection {
         let mut heading = None;
         let mut pending_heading = None;
         let mut pending_space = false;
+        let mut mermaid_start = None;
         for (event, span) in Parser::new_ext(prepared, crate::markdown_options()).into_offset_iter()
         {
             match event {
@@ -81,6 +84,21 @@ impl TextProjection {
                 continue;
             }
             match &event {
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
+                    if info.split(' ').next() == Some("mermaid") =>
+                {
+                    mermaid_start = Some(projection.points.len());
+                    pending_space = true;
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    if let Some(start) = mermaid_start.take() {
+                        let end = projection.points.len();
+                        if start < end {
+                            projection.mermaid_fences.push(start..end);
+                        }
+                    }
+                    pending_space = true;
+                }
                 Event::Start(Tag::Heading { level, .. }) => {
                     let level = crate::heading_level_number(*level);
                     heading_stack.retain(|(previous, _)| *previous < level);
@@ -115,7 +133,6 @@ impl TextProjection {
                 | Event::End(
                     TagEnd::Paragraph
                     | TagEnd::BlockQuote(_)
-                    | TagEnd::CodeBlock
                     | TagEnd::Item
                     | TagEnd::TableCell
                     | TagEnd::FootnoteDefinition,
@@ -174,6 +191,12 @@ impl TextProjection {
 
     pub fn text(&self) -> String {
         self.display.iter().collect()
+    }
+
+    pub(super) fn is_mermaid_fence(&self, range: &Range<usize>) -> bool {
+        self.mermaid_fences
+            .binary_search_by_key(&range.start, |fence| fence.start)
+            .is_ok_and(|index| self.mermaid_fences[index].end == range.end)
     }
 
     pub fn quote(&self, range: Range<usize>) -> Option<String> {

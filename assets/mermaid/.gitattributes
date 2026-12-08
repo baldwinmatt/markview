@@ -1,0 +1,2 @@
+# Keep the upstream bundle byte-for-byte and omit generated content from diffs.
+mermaid.min.js -text -diff

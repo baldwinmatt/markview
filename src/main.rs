@@ -1,5 +1,6 @@
 mod serve_annotations;
 mod serve_api;
+mod serve_mermaid;
 mod serve_review;
 
 use std::collections::HashMap;
@@ -1694,16 +1695,20 @@ fn handle_connection(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let request_path = parts.next().unwrap_or("/");
-    if let Some((content_type, body)) = serve_annotations::static_asset(request_path) {
+    let annotation_asset = serve_annotations::static_asset(request_path)
+        .map(|(mime, body)| (mime, body.as_bytes(), serve_annotations::STATIC_CACHE));
+    let static_asset = annotation_asset
+        .or_else(|| serve_mermaid::asset(request_path).map(|(mime, body)| (mime, body, "")));
+    if let Some((content_type, body, cache)) = static_asset {
         // Static and public, so it is read as leniently as any page asset.
         let result = if matches!(method, "GET" | "HEAD") {
             write_response_headers(
                 &mut stream,
                 "200 OK",
                 content_type,
-                body.as_bytes(),
+                body,
                 method == "HEAD",
-                serve_annotations::STATIC_CACHE,
+                cache,
             )
         } else {
             write_response(
@@ -2408,7 +2413,16 @@ fn inject_serve_shell(
     };
     let copy = serve_annotations::copy_hooks(&nonce_attr);
     let script = script.replacen("<script>", &format!("<script{nonce_attr}>"), 1);
-    html.replace("</body>", &format!("{copy}\n{hooks}\n{script}\n</body>"))
+    let mermaid = serve_mermaid::hook(&html, &nonce_attr);
+    let mermaid = if mermaid.is_empty() {
+        mermaid
+    } else {
+        format!("{mermaid}\n")
+    };
+    html.replace(
+        "</body>",
+        &format!("{copy}\n{hooks}\n{script}\n{mermaid}</body>"),
+    )
 }
 
 fn file_mtime(path: &Path) -> Option<SystemTime> {

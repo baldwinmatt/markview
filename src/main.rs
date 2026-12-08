@@ -1701,8 +1701,10 @@ fn handle_connection(
     let request_path = parts.next().unwrap_or("/");
     let annotation_asset = serve_annotations::static_asset(request_path)
         .map(|(mime, body)| (mime, body.as_bytes(), serve_annotations::STATIC_CACHE));
-    let static_asset = annotation_asset
-        .or_else(|| serve_mermaid::asset(request_path).map(|(mime, body)| (mime, body, "")));
+    let static_asset = annotation_asset.or_else(|| {
+        serve_mermaid::asset(request_path)
+            .map(|(mime, body)| (mime, body, serve_annotations::STATIC_CACHE))
+    });
     if let Some((content_type, body, cache)) = static_asset {
         // Static and public, so it is read as leniently as any page asset.
         let result = if matches!(method, "GET" | "HEAD") {
@@ -2416,7 +2418,14 @@ fn inject_serve_shell(
         (html, String::new())
     };
     let copy = serve_annotations::copy_hooks(&nonce_attr);
-    let script = script.replacen("<script>", &format!("<script{nonce_attr}>"), 1);
+    let script = script.replacen(
+        "<script>",
+        &format!(
+            r#"<script{nonce_attr} data-markview-mermaid-url="{}">"#,
+            serve_mermaid::page_url()
+        ),
+        1,
+    );
     html.replace("</body>", &format!("{copy}\n{hooks}\n{script}\n</body>"))
 }
 

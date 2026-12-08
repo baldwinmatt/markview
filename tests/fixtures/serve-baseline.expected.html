@@ -506,7 +506,7 @@ open</li>
 <link rel="stylesheet" href="/_markview/copy.css?v=COPY_VERSION">
 <script src="/_markview/copy.js?v=COPY_VERSION"></script>
 
-<script>
+<script data-markview-mermaid-url="/_markview/mermaid/mermaid-page.js?v=MERMAID_VERSION">
 (() => {
   const formatTime = (date) => date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const updateModifiedTimes = () => {
@@ -588,32 +588,80 @@ open</li>
   const attachCodeCopy = createMarkviewCodeCopy(main);
   window.markviewAttachCodeCopy = () => attachCodeCopy(text => navigator.clipboard.writeText(text));
   window.markviewAttachCodeCopy();
-  const scriptNonce = document.currentScript?.nonce;
+  const shell = document.currentScript;
   let loadingMermaid = false;
-  const renderMermaid = () => {
-    if (loadingMermaid) return;
+  let mermaidFences = [];
+
+  function prepareMermaidFence(code) {
+    const source = code.closest('.markview-code-block') || code.parentElement;
+    const group = document.createElement('div');
+    group.setAttribute('data-markview-mermaid-fence', '');
+    source.setAttribute('data-markview-mermaid-source', '');
+    source.before(group);
+    group.append(source);
+
+    if ('sourceRevision' in main.dataset) {
+      const controls = document.createElement('div');
+      controls.className = 'markview-mermaid-controls';
+      controls.setAttribute('data-markview-review-exclude', '');
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.hidden = true;
+      toggle.textContent = 'Show source';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.setAttribute('data-markview-mermaid-toggle', '');
+      const comment = document.createElement('button');
+      comment.type = 'button';
+      comment.textContent = 'Comment on diagram';
+      comment.disabled = true;
+      comment.dataset.markviewMermaidComment = /[^\p{White_Space}]/u.test(code.textContent) ? 'available' : 'empty';
+      const attached = document.createElement('span');
+      attached.setAttribute('data-markview-mermaid-comments', '');
+      controls.append(toggle, comment, attached);
+      group.prepend(controls);
+    }
+
+    function fail(message) {
+      const diagnostic = document.createElement('p');
+      diagnostic.setAttribute('data-markview-review-exclude', '');
+      diagnostic.textContent = message;
+      group.append(diagnostic);
+    }
+
+    return { code, source, group, fail };
+  }
+
+  function renderMermaid() {
+    mermaidFences = [...main.querySelectorAll('pre > code.language-mermaid')].map(prepareMermaidFence);
+    if (mermaidFences.length) main.dispatchEvent(new Event('markview-mermaid-fences'));
+    if (loadingMermaid || !mermaidFences.length) return;
     if (window.markviewRenderMermaid) {
-      window.markviewRenderMermaid(main);
+      window.markviewRenderMermaid(main, mermaidFences);
       return;
     }
-    if (!main.querySelector('pre > code.language-mermaid')) return;
-    // The first Mermaid fence can arrive in a replacement body. Scripts
-    // parsed in that response will not run, and its nonce is for that
-    // response only. Load the renderer with the installed page's nonce.
+    // Parsed replacement documents carry a different nonce. Load against
+    // the shell that is actually installed, including when a fence is added.
     const script = document.createElement('script');
-    script.src = '/_markview/mermaid/mermaid-page.js';
-    if (scriptNonce) script.nonce = scriptNonce;
+    script.src = shell.dataset.markviewMermaidUrl;
+    if (shell.nonce) script.nonce = shell.nonce;
     loadingMermaid = true;
-    script.addEventListener('load', () => {
-      loadingMermaid = false;
-      window.markviewRenderMermaid?.(main);
-    }, { once: true });
-    script.addEventListener('error', () => {
+    function failed() {
       loadingMermaid = false;
       script.remove();
+      for (const fence of mermaidFences) fence.fail('Mermaid renderer unavailable.');
+    }
+    script.addEventListener('load', () => {
+      if (!window.markviewRenderMermaid) {
+        failed();
+        return;
+      }
+      loadingMermaid = false;
+      window.markviewRenderMermaid(main, mermaidFences);
     }, { once: true });
+    script.addEventListener('error', failed, { once: true });
     document.head.append(script);
-  };
+  }
+
   renderMermaid();
   const events = new EventSource('/events');
   let loadingDocument = false;

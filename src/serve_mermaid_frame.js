@@ -6,6 +6,7 @@
   }
   globalThis.Image = DisabledImage;
   const api = globalThis.mermaid;
+  if (!api) return;
   const maxTextSize = 50000;
   api.initialize({
     startOnLoad: false,
@@ -36,21 +37,25 @@
     }
     while (start >= 0 && start < lines.length && !lines[start].trim()) start++;
     const offset = Math.max(0, start);
-    return { input: header + lines.slice(offset).join('\n'), offset };
+    return { header, body: lines.slice(offset).join('\n'), offset };
   }
 
   function rejectResources(source) {
-    // Mermaid image shapes load a resource as part of layout. CSS can do the
-    // same before a diagram has finished rendering. Reject these inputs
-    // before layout, with the frame policy as a second line of defense.
-    const css = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(
+    // Inspect styling where Mermaid can emit CSS. CSS-looking words in
+    // ordinary labels are text. Shape declarations and Markdown images have
+    // separate resource syntax, while the frame policy guards all sinks.
+    const styles = [...source.matchAll(/(?:^|[;\n])\s*(?:classDef|style|linkStyle)\b[^\n]*/gi)]
+      .map(([style]) => style).join('\n');
+    const css = styles.replace(/\/\*[\s\S]*?\*\//g, '').replace(
       /\\(?:([0-9a-f]{1,6})\s?|(.)|\r?\n)/gi,
       (_, hex, escaped) => hex
         ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff))
         : escaped || ''
     );
+    const imageShape = /@\{(?:(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|[^{}'"])*?(?:\bimg|["']img["'])\s*:/i;
+    const imageMarkup = /!\[[^\]\n]*\](?:\s*\(|\s*\[)|<\s*(?:img|image|iframe|link|video|audio|source|object|embed)\b/i;
     if (/(?:\b(?:url|src|image|(?:-webkit-)?image-set)\s*\(|@import\b)/i.test(css)
-        || /\bimg["']?\s*:|!\[/i.test(source)) {
+        || imageShape.test(source) || imageMarkup.test(source)) {
       throw new Error('External resources are disabled in Mermaid diagrams.');
     }
   }
@@ -86,11 +91,11 @@
   async function render({ id, source }, reply) {
     const container = document.createElement('div');
     document.body.append(container);
-    const { input, offset } = prepare(source);
+    const { header, body, offset } = prepare(source);
     try {
       if (source.length > maxTextSize) throw new Error('Diagram exceeds the Mermaid source size limit.');
-      rejectResources(input);
-      const { svg } = await api.render('markview-diagram-' + id, input, container);
+      rejectResources(body);
+      const { svg } = await api.render('markview-diagram-' + id, header + body, container);
       reply({ id, ...staticSvg(svg) });
     } catch (error) {
       const message = String(error.message || error);
@@ -115,10 +120,12 @@
     if (event.source !== parent || event.data !== 'markview-mermaid' || event.ports.length !== 1) return;
     window.removeEventListener('message', connect);
     const port = event.ports[0];
+    port.postMessage({ ready: true });
     port.onmessage = ({ data }) => {
       if (Number.isSafeInteger(data?.id) && typeof data.source === 'string') {
         void render(data, result => port.postMessage(result));
       }
     };
   });
+  globalThis.markviewMermaidReady = true;
 })();

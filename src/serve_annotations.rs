@@ -1360,7 +1360,14 @@ mod tests {
     fn server_renders_normalized_safe_destinations_and_nonce_scripts() {
         let (html, nonce) = review_page();
         assert_eq!(
-            html.matches(&format!("<script nonce=\"{nonce}\">")).count(),
+            html.split("<script ")
+                .skip(1)
+                .filter_map(|script| script.split_once('>'))
+                .filter(|(attributes, _)| {
+                    attributes.starts_with(&format!(r#"nonce="{nonce}""#))
+                        && !attributes.contains(" src=")
+                })
+                .count(),
             3
         );
         assert!(!html.contains("<script>"));

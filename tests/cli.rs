@@ -2523,10 +2523,19 @@ fn without_copy_version(body: &str) -> String {
 }
 
 fn plain_page_body(body: &str) -> String {
-    without_copy_version(&without_timestamp(body))
+    let body = without_copy_version(&without_timestamp(body));
+    let version = markview::annotations::revision(&[
+        include_bytes!("../assets/mermaid/mermaid.min.js"),
+        include_bytes!("../src/serve_mermaid_frame.js"),
+        include_bytes!("../src/serve_mermaid_page.js"),
+    ]);
+    body.replace(
+        &format!("mermaid-page.js?v={version}"),
+        "mermaid-page.js?v=MERMAID_VERSION",
+    )
 }
 
-const BASELINE_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 23012\r\nConnection: close";
+const BASELINE_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 25008\r\nConnection: close";
 const BASELINE_BODY: &str = include_str!("fixtures/serve-baseline.expected.html");
 
 #[test]
@@ -2830,7 +2839,14 @@ fn serve_annotate_pages_allow_only_their_own_nonce_scripts() {
         );
     }
     assert_eq!(
-        body.matches(&format!("<script nonce=\"{nonce}\">")).count(),
+        body.split("<script ")
+            .skip(1)
+            .filter_map(|script| script.split_once('>'))
+            .filter(|(attributes, _)| {
+                attributes.starts_with(&format!(r#"nonce="{nonce}""#))
+                    && !attributes.contains(" src=")
+            })
+            .count(),
         3,
         "theme, start-up call and live reload"
     );

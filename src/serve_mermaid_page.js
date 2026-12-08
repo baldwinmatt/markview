@@ -2,10 +2,12 @@
   // about:srcdoc inherits the page policy, including its script nonce. An
   // opaque origin and a stricter policy in the renderer keep it apart from
   // the page, with no access to its DOM, storage, or review credentials.
-  const nonce = document.currentScript.nonce || crypto.randomUUID();
+  const script = document.currentScript;
+  const nonce = script.nonce || crypto.randomUUID();
+  const assets = new URL('./', script.src);
+  const version = new URL(script.src).search;
   let renderer;
   let nextId = 0;
-  let installedGeneration;
   function openRenderer() {
     const channel = new MessageChannel();
     const frame = document.createElement('iframe');
@@ -14,66 +16,64 @@
     frame.style.cssText = 'position:fixed;top:0;left:-4096px;width:1024px;height:768px;visibility:hidden;pointer-events:none';
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
-    const assets = new URL('/_markview/mermaid/', location.href);
     frame.srcdoc = `<!doctype html><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-<script nonce="${nonce}" src="${assets}mermaid.js"></script>
-<script nonce="${nonce}" src="${assets}mermaid-frame.js"></script>
-<body></body>`;
+<script nonce="${nonce}" src="${assets}mermaid.js${version}"></script>
+<script nonce="${nonce}" src="${assets}mermaid-frame.js${version}"></script>
+<body>
+<script nonce="${nonce}">
+if (!globalThis.markviewMermaidReady) {
+  addEventListener('message', event => {
+    if (event.source === parent && event.data === 'markview-mermaid' && event.ports.length === 1) {
+      event.ports[0].postMessage({ unavailable: true });
+    }
+  });
+}
+</script>
+</body>`;
     frame.addEventListener('load', () => {
       frame.contentWindow.postMessage('markview-mermaid', '*', [channel.port2]);
     }, { once: true });
     document.body.append(frame);
     channel.port1.start();
-    return channel.port1;
+    return { frame, port: channel.port1 };
   }
 
   function renderSource(source) {
-    renderer ||= openRenderer();
+    const current = renderer ||= openRenderer();
+    const { frame, port } = current;
     const id = ++nextId;
     return new Promise(resolve => {
       function finish(result) {
         clearTimeout(timeout);
-        renderer.removeEventListener('message', receive);
+        port.removeEventListener('message', receive);
         resolve(result);
       }
-      function receive({ data }) {
-        if (data?.id === id) finish(data);
+      function unavailable() {
+        if (renderer === current) {
+          renderer = null;
+          frame.remove();
+          port.close();
+        }
+        finish({ error: 'Mermaid renderer unavailable.' });
       }
-      const timeout = setTimeout(() => finish({ error: 'Mermaid renderer unavailable.' }), 15000);
-      renderer.addEventListener('message', receive);
-      renderer.postMessage({ id, source });
+      function receive({ data }) {
+        if (data?.ready) current.ready = true;
+        else if (data?.unavailable) unavailable();
+        else if (data?.id === id) finish(data);
+      }
+      const timeout = setTimeout(() => {
+        if (!current.ready) unavailable();
+        else finish({ error: 'Mermaid renderer timed out.' });
+      }, 15000);
+      port.addEventListener('message', receive);
+      port.postMessage({ id, source });
     });
   }
 
-  async function renderFence(main, code, generation) {
-    const source = code.parentElement;
-    const fence = source.closest('.markview-code-block') || source;
-    const isCurrent = () => generation === installedGeneration && main.isConnected &&
-      main.contains(fence) && fence.contains(code);
-    const review = main.matches('main[data-source-revision]') ? main : null;
-    let controls;
-    let toggle;
-    if (review) {
-      fence.setAttribute('data-markview-mermaid-source', '');
-      controls = document.createElement('div');
-      controls.className = 'markview-mermaid-controls';
-      controls.setAttribute('data-markview-review-exclude', '');
-      toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.hidden = true;
-      toggle.textContent = 'Show source';
-      toggle.setAttribute('aria-expanded', 'false');
-      const comment = document.createElement('button');
-      comment.type = 'button';
-      comment.textContent = 'Comment on diagram';
-      comment.disabled = true;
-      comment.dataset.markviewMermaidComment = /[^\p{White_Space}]/u.test(code.textContent) ? 'available' : 'empty';
-      const attached = document.createElement('span');
-      attached.setAttribute('data-markview-mermaid-comments', '');
-      controls.append(toggle, comment, attached);
-      fence.before(controls);
-    }
+  async function renderFence(main, { code, source, group, fail }) {
+    // A body replacement removes its groups even when the source revision repeats.
+    const isCurrent = () => main.isConnected && main.contains(group) && group.contains(code);
     const result = await renderSource(code.textContent);
     if (!isCurrent()) return;
     if (typeof result.svg === 'string') {
@@ -87,17 +87,21 @@
       try {
         await diagram.decode();
         if (!isCurrent()) return;
-        (controls || fence).before(diagram);
-        fence.hidden = true;
+        group.prepend(diagram);
+        source.hidden = true;
+        const toggle = group.querySelector('[data-markview-mermaid-toggle]');
         if (toggle) {
           toggle.hidden = false;
+          function visibilityChanged() {
+            main.dispatchEvent(new CustomEvent('markview-mermaid-visibility', { detail: group }));
+          }
           toggle.addEventListener('click', () => {
-            fence.hidden = !fence.hidden;
-            toggle.textContent = fence.hidden ? 'Show source' : 'Hide source';
-            toggle.setAttribute('aria-expanded', String(!fence.hidden));
-            review.dispatchEvent(new Event('markview-mermaid-visibility'));
+            source.hidden = !source.hidden;
+            toggle.textContent = source.hidden ? 'Show source' : 'Hide source';
+            toggle.setAttribute('aria-expanded', String(!source.hidden));
+            visibilityChanged();
           });
-          review.dispatchEvent(new Event('markview-mermaid-visibility'));
+          visibilityChanged();
         }
         return;
       } catch {
@@ -105,20 +109,10 @@
         result.error = 'Mermaid diagram output could not be displayed.';
       }
     }
-    const diagnostic = document.createElement('p');
-    diagnostic.setAttribute('data-markview-review-exclude', '');
-    diagnostic.textContent = typeof result.error === 'string' ? result.error : 'Mermaid rendering failed.';
-    fence.after(diagnostic);
+    fail(typeof result.error === 'string' ? result.error : 'Mermaid rendering failed.');
   }
 
-  window.markviewRenderMermaid = main => {
-    // The same source revision can be installed more than once. Track the
-    // lifetime of this body independently from its review revision.
-    const generation = Symbol();
-    installedGeneration = generation;
-    for (const code of main.querySelectorAll('pre > code.language-mermaid')) {
-      void renderFence(main, code, generation);
-    }
-    main.dispatchEvent(new Event('markview-mermaid-visibility'));
+  window.markviewRenderMermaid = (main, fences) => {
+    for (const fence of fences) void renderFence(main, fence);
   };
 })();

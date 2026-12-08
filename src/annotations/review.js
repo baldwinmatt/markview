@@ -506,6 +506,26 @@ function createMarkviewReview(root, mount, submit, {
       }
     }
   }
+  function showMermaidComments(group) {
+    const display = group.querySelector('[data-markview-mermaid-comments]');
+    const source = group.querySelector('[data-markview-mermaid-source]');
+    if (!display) return;
+    display.replaceChildren();
+    if (!source?.hidden || review?.source_revision !== revision) return;
+    for (const {id, range} of ranges) {
+      if (!range.intersectsNode(source)) continue;
+      const indicator = button('Comment ' + id, () => {
+        const card = cardById(id);
+        if (card) {
+          reveal();
+          card.focus({preventScroll: true});
+          card.scrollIntoView({block: 'nearest'});
+        }
+      });
+      display.append(indicator);
+    }
+  }
+
   function repaint() {
     const current = review?.source_revision === revision ? textPoints() : [];
     ranges = [];
@@ -514,25 +534,12 @@ function createMarkviewReview(root, mount, submit, {
       const range = markviewReviewRange(current, entry.range);
       if (range) ranges.push({id: entry.id, range});
     }
-    for (const control of root.querySelectorAll('[data-markview-mermaid-comment]')) {
-      control.disabled = !writable || !canAdd || control.dataset.markviewMermaidComment !== 'available';
-    }
-    for (const display of root.querySelectorAll('[data-markview-mermaid-comments]')) {
-      const fence = display.parentElement.nextElementSibling;
-      display.replaceChildren();
-      if (!fence?.hidden) continue;
-      for (const {id, range} of ranges) {
-        if (!range.intersectsNode(fence)) continue;
-        const indicator = button('Comment ' + id, () => {
-          const card = cardById(id);
-          if (card) {
-            reveal();
-            card.focus({preventScroll: true});
-            card.scrollIntoView({block: 'nearest'});
-          }
-        });
-        display.append(indicator);
+    for (const group of root.querySelectorAll('[data-markview-mermaid-fence]')) {
+      const control = group.querySelector('[data-markview-mermaid-comment]');
+      if (control) {
+        control.disabled = !writable || !canAdd || control.dataset.markviewMermaidComment !== 'available';
       }
+      showMermaidComments(group);
     }
     if (globalThis.CSS?.highlights && globalThis.Highlight) {
       CSS.highlights.delete('markview-annotations');
@@ -631,7 +638,7 @@ function createMarkviewReview(root, mount, submit, {
     if (range) {
       const start = range.startContainer.parentElement;
       const hiddenFence = start.closest('[data-markview-mermaid-source]');
-      (hiddenFence?.hidden ? hiddenFence.previousElementSibling : start).scrollIntoView({block: 'center'});
+      (hiddenFence?.hidden ? hiddenFence.closest('[data-markview-mermaid-fence]') : start).scrollIntoView({block: 'center'});
     } else card.scrollIntoView({block: 'nearest'});
   }
   window.addEventListener('keydown', event => {
@@ -687,7 +694,7 @@ function createMarkviewReview(root, mount, submit, {
   root.addEventListener('click', event => {
     const diagramButton = event.target.closest('[data-markview-mermaid-comment]');
     if (diagramButton) {
-      const code = diagramButton.parentElement.nextElementSibling?.querySelector('pre > code.language-mermaid');
+      const code = diagramButton.closest('[data-markview-mermaid-fence]')?.querySelector('pre > code.language-mermaid');
       if (!code) return;
       const range = document.createRange();
       range.selectNodeContents(code);
@@ -707,13 +714,22 @@ function createMarkviewReview(root, mount, submit, {
   });
   function refreshSelection() {
     if (!key || !canAdd) return;
-    selected = markviewReviewSelection(root, window.getSelection(), textPoints());
+    const selection = window.getSelection();
+    selected = selection && !selection.isCollapsed ? markviewReviewSelection(root, selection, textPoints()) : null;
     showSelection(selected);
   }
   document.addEventListener('selectionchange', refreshSelection);
-  root.addEventListener('markview-mermaid-visibility', () => {
-    repaint();
-    refreshSelection();
+  root.addEventListener('markview-mermaid-fences', repaint);
+  let pendingMermaidLayout = false;
+  root.addEventListener('markview-mermaid-visibility', ({detail: group}) => {
+    showMermaidComments(group);
+    if (pendingMermaidLayout) return;
+    pendingMermaidLayout = true;
+    requestAnimationFrame(() => {
+      pendingMermaidLayout = false;
+      paintFallback();
+      refreshSelection();
+    });
   });
   document.addEventListener('scroll', () => { showSelection(null); paintFallback(); }, true);
   window.addEventListener('resize', paintFallback);

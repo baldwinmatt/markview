@@ -36,7 +36,11 @@ fn release_workflow_publishes_packaged_macos_zip() {
 fn review_script_tests_run_wherever_the_editor_tests_do() {
     // The review script is shared by the browser and the macOS app. Its
     // tests must run in `make test`, in CI and before a release.
-    for file in ["Makefile", ".github/workflows/ci.yml", "ARCHITECTURE.md"] {
+    for file in [
+        "Makefile",
+        ".github/workflows/ci.yml",
+        "docs/architecture.md",
+    ] {
         let text = fs::read_to_string(file).expect("read file");
         assert_eq!(
             text.matches("node --test tests/editor.test.cjs").count(),
@@ -69,6 +73,7 @@ fn browser_harness_runs_in_ci_and_from_the_makefile() {
     let tests = fs::read_to_string("src/serve_annotations.rs").expect("read serve tests");
     assert!(tests.contains("fn review_browser_harness_passes_in_headless_chrome()"));
     assert!(fs::metadata("tests/review.browser.js").is_ok());
-    let architecture = fs::read_to_string("ARCHITECTURE.md").expect("read ARCHITECTURE.md");
+    let architecture =
+        fs::read_to_string("docs/architecture.md").expect("read docs/architecture.md");
     assert!(architecture.contains("make test-browser"));
 }

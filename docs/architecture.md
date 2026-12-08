@@ -2,6 +2,8 @@
 
 Markview is split into a portable Markdown core, a terminal frontend, and an optional macOS GUI frontend. The main rule is that parsing, document state, and rendered-document data live in the library crate; platform shells are thin adapters around that model.
 
+See [architecture decision records](adrs/) for the rationale behind the serving and review design.
+
 ## Core Document Model
 
 `MarkdownDocument` is the source input boundary. It owns the Markdown source and a display title, usually derived from the file name.
@@ -221,7 +223,7 @@ The bundle includes `Info.plist`, `Markview.icns`, document registration for Mar
 
 ## Release Process
 
-1. Update `RELEASE_NOTES.md`.
+1. Update [RELEASE_NOTES.md](../RELEASE_NOTES.md).
 2. Run `cargo fmt`.
 3. Run `cargo test`.
 4. Run `cargo test --features gui`.

@@ -411,7 +411,7 @@ cp -R skills/markview/. ~/.claude/skills/markview/
 - Release-ready: pushing a `v*` tag packages the macOS app and publishes a GitHub release with the zip attached.
 - Tested: terminal rendering, HTML rendering, app tab/refresh state, CLI behavior, and frontend substitution are covered by unit and integration tests.
 
-For a deeper map of the core types, GUI flow, persistence, packaging, and release process, see [ARCHITECTURE.md](ARCHITECTURE.md).
+See the [architecture guide](docs/architecture.md) for the core types, GUI flow, persistence, packaging, and release process. The [roadmap](docs/roadmap.md) tracks project plans, and [architecture decision records](docs/adrs/) explain the design choices.
 
 ## Development workflow
 
@@ -420,7 +420,7 @@ For a deeper map of the core types, GUI flow, persistence, packaging, and releas
 Every commit should be reviewed before starting the next task:
 
 1. Commit the focused change.
-2. Run the review workflow described in `code-reviewer.md` against that commit's diff.
+2. Run the review workflow described in the [code review guide](docs/code-reviewer.md) against that commit's diff.
 3. Write the review output as `review-<identifier>.md`.
 4. Address all valid critical and major findings immediately.
 5. Amend the original commit with the fixes before proceeding.

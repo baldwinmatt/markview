@@ -126,10 +126,12 @@ fn review_workflow_is_documented_for_reviewers_and_agents() {
         assert!(verdict.contains(term), "{term}");
     }
 
-    let architecture = fs::read_to_string("ARCHITECTURE.md").expect("read ARCHITECTURE.md");
+    let architecture =
+        fs::read_to_string("docs/architecture.md").expect("read docs/architecture.md");
     assert!(architecture.contains("--review"));
-    let roadmap = fs::read_to_string("ROADMAP.md").expect("read ROADMAP.md");
-    assert!(roadmap.contains("[Review workflow specification](REVIEW_WORKFLOW_SPEC.md)"));
+    let roadmap = fs::read_to_string("docs/roadmap.md").expect("read docs/roadmap.md");
+    assert!(roadmap
+        .contains("[Request a collection verdict](../README.md#request-a-collection-verdict)"));
 }
 
 #[test]
@@ -138,9 +140,7 @@ fn plain_page_claims_match_what_a_plain_page_carries() {
     // annotations existed: it has copy controls, alert styles and a merged
     // live-reload script. No document may still promise identical bytes.
     for file in [
-        "ANNOTATIONS_SPEC.md",
-        "ARCHITECTURE.md",
-        "ANNOTATIONS_TICKETS.md",
+        "docs/architecture.md",
         "README.md",
         "src/main.rs",
         "src/serve_annotations.rs",
@@ -163,18 +163,18 @@ fn plain_page_claims_match_what_a_plain_page_carries() {
             );
         }
     }
-    // What they say instead, and where the copy assets' own version is noted.
-    for file in ["ANNOTATIONS_SPEC.md", "ARCHITECTURE.md"] {
-        let text = fs::read_to_string(file).expect("read file");
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        for claim in [
-            "carries no review machinery",
-            "copy controls, alert styles and live-reload shell",
-            "`tests/fixtures/serve-baseline.expected.html`",
-            "versioned independently",
-        ] {
-            assert!(text.contains(claim), "{file}: {claim}");
-        }
+    // The architecture guide records the baseline and independent asset versioning.
+    let architecture = normalized("docs/architecture.md");
+    for claim in [
+        "carries no review machinery",
+        "copy controls, alert styles and live-reload shell",
+        "`tests/fixtures/serve-baseline.expected.html`",
+        "versioned independently",
+    ] {
+        assert!(
+            architecture.contains(claim),
+            "docs/architecture.md: {claim}"
+        );
     }
 }
 
@@ -187,41 +187,8 @@ fn normalized(file: &str) -> String {
 }
 
 #[test]
-fn specs_describe_the_agent_api_and_its_credential() {
-    let annotations = normalized("ANNOTATIONS_SPEC.md");
-    // The statements the API made false are gone.
-    for old in [
-        "accepted on `/_markview/annotations` only",
-        "per-process random token on every `POST`",
-    ] {
-        assert!(!annotations.contains(old), "outdated: {old}");
-    }
-    for claim in [
-        "then `POST` is accepted on `/_markview/annotations` and, with `--annotate` or `--review` and a `MARKVIEW_API_TOKEN`, on `/_markview/api/v1/annotations` and, under `--review`, `/_markview/api/v1/review`",
-        "Require a per-process random token on every browser `POST`",
-        "Require `Authorization: Bearer <MARKVIEW_API_TOKEN>` on every API `POST`",
-        "compared in constant time",
-        "An API route that does not exist, or that this server does not offer, returns `404` for every method; a route that exists and gets another method returns `405`; a write while API writes are disabled returns `403`",
-        "`GET /_markview/api/v1/documents`, `/document` and `/annotations` need no credential, only a loopback `Host`",
-        "no CORS headers",
-        "an `Authorization` header forces a preflight",
-        "Both kinds of add carry one `source_revision`",
-    ] {
-        assert!(annotations.contains(claim), "ANNOTATIONS_SPEC.md: {claim}");
-    }
-    let review = normalized("REVIEW_WORKFLOW_SPEC.md");
-    for claim in [
-        "`/_markview/api/v1/review` follows the same rule",
-        "`Authorization: Bearer <MARKVIEW_API_TOKEN>` in place of the page token",
-        "`404` for every method outside `--review`",
-    ] {
-        assert!(review.contains(claim), "REVIEW_WORKFLOW_SPEC.md: {claim}");
-    }
-}
-
-#[test]
 fn architecture_skill_help_and_roadmap_cover_the_agent_api() {
-    let architecture = normalized("ARCHITECTURE.md");
+    let architecture = normalized("docs/architecture.md");
     for claim in [
         "## Agent HTTP API",
         "`src/serve_api.rs`",
@@ -230,7 +197,10 @@ fn architecture_skill_help_and_roadmap_cover_the_agent_api() {
         "request flow",
         "`ServeSession::api_access`",
     ] {
-        assert!(architecture.contains(claim), "ARCHITECTURE.md: {claim}");
+        assert!(
+            architecture.contains(claim),
+            "docs/architecture.md: {claim}"
+        );
     }
     let skill = normalized("skills/markview/SKILL.md");
     for claim in [
@@ -246,7 +216,7 @@ fn architecture_skill_help_and_roadmap_cover_the_agent_api() {
     let help = markview::help();
     assert!(help.contains("MARKVIEW_API_TOKEN"), "{help}");
     assert!(help.contains("/_markview/api/v1"), "{help}");
-    let roadmap = normalized("ROADMAP.md");
+    let roadmap = normalized("docs/roadmap.md");
     assert!(roadmap.contains("### FEAT-006: Agent HTTP API"));
 }
 
@@ -327,15 +297,6 @@ fn readme_states_the_api_contract_precisely() {
 
 #[test]
 fn the_credential_model_and_its_threat_model_are_stated() {
-    let spec = normalized("ANNOTATIONS_SPEC.md");
-    for claim in [
-        "The threat model is local web attackers",
-        "a hostile page in the user's browser, DNS rebinding and another site's script",
-        "Other processes of the same user are out of scope",
-        "A token with fewer than 8 distinct digits is refused at startup",
-    ] {
-        assert!(spec.contains(claim), "ANNOTATIONS_SPEC.md: {claim}");
-    }
     let readme = agent_api_section()
         .split_whitespace()
         .collect::<Vec<_>>()

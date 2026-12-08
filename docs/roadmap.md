@@ -127,10 +127,10 @@ Markview is a small, fast, local-first Markdown viewer written in Rust. The proj
 
 ### FEAT-004: Persistent document annotations
 
-- **Status** — Implemented in the CLI, browser, and macOS Preview, with automated tests for every checked item in the specification and build tickets. Still open: an end-to-end run in the packaged macOS app, the native View menu item, and the visual check of highlight colours in both themes. The tickets list what was run by hand.
+- **Status** — Implemented in the CLI, browser, and macOS Preview.
 - **Requested behavior** — Review rendered Markdown in the browser and macOS Preview, share comments through a Markdown store, and let agents list open comments with current source lines.
-- [Build tickets and acceptance criteria](ANNOTATIONS_TICKETS.md)
-- [Annotation specification](ANNOTATIONS_SPEC.md)
+- **Remaining verification** — Run a packaged macOS app and browser against the same document. Check the native View menu action, highlight colours in both themes, and store updates with source auto-refresh disabled. Verify that scroll position, drafts, and unsaved edits survive store updates.
+- [Review comments](../README.md#review-comments)
 
 ### FEAT-005: Collection review and reading controls
 
@@ -139,21 +139,20 @@ Markview is a small, fast, local-first Markdown viewer written in Rust. The proj
   and the served collection's saved comments. Browser and macOS Preview
   share quick labels, keyboard navigation, and code copy. GitHub alerts
   render in the terminal and every HTML frontend.
-- [Review workflow specification](REVIEW_WORKFLOW_SPEC.md)
+- [Request a collection verdict](../README.md#request-a-collection-verdict)
 
 ### FEAT-006: Agent HTTP API
 
 - **Status** — Implemented.
 - Agents can list served documents, fetch a document with its anchoring text, and read comments under `/_markview/api/v1/`. With `MARKVIEW_API_TOKEN` and `--annotate` or `--review` they can also save revision-bound comments and give the review verdict.
-- [Annotation specification](ANNOTATIONS_SPEC.md)
-- [Review workflow specification](REVIEW_WORKFLOW_SPEC.md)
+- [Agent HTTP API](../README.md#agent-http-api)
 
 ## Review Workflow
 
 Every commit should be reviewed before starting the next task:
 
 1. [ ] Commit the focused change.
-2. [ ] Run the review workflow described in `code-reviewer.md` against that commit's diff.
+2. [ ] Run the review workflow described in the [code review guide](code-reviewer.md) against that commit's diff.
 3. [ ] Write the review output as `review-<identifier>.md`.
 4. [ ] Address all valid critical and major findings immediately.
 5. [ ] Amend the original commit with the fixes before proceeding.

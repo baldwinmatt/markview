@@ -22,10 +22,3 @@ pub fn asset(request_path: &str) -> Option<(&'static str, &'static [u8])> {
         .find(|(route, _)| *route == path)
         .map(|(_, body)| ("text/javascript; charset=utf-8", body.as_bytes()))
 }
-
-pub fn hook(html: &str, nonce_attr: &str) -> String {
-    if !html.contains(r#"<code class="language-mermaid">"#) {
-        return String::new();
-    }
-    format!(r#"<script{nonce_attr} defer src="/_markview/mermaid/mermaid-page.js"></script>"#)
-}

@@ -75,9 +75,37 @@
     });
   });
   buildOutline();
-  const attachCodeCopy = createMarkviewCodeCopy(document.querySelector('main'));
+  const main = document.querySelector('main');
+  const attachCodeCopy = createMarkviewCodeCopy(main);
   window.markviewAttachCodeCopy = () => attachCodeCopy(text => navigator.clipboard.writeText(text));
   window.markviewAttachCodeCopy();
+  const scriptNonce = document.currentScript?.nonce;
+  let loadingMermaid = false;
+  const renderMermaid = () => {
+    if (loadingMermaid) return;
+    if (window.markviewRenderMermaid) {
+      window.markviewRenderMermaid(main);
+      return;
+    }
+    if (!main.querySelector('pre > code.language-mermaid')) return;
+    // The first Mermaid fence can arrive in a replacement body. Scripts
+    // parsed in that response will not run, and its nonce is for that
+    // response only. Load the renderer with the installed page's nonce.
+    const script = document.createElement('script');
+    script.src = '/_markview/mermaid/mermaid-page.js';
+    if (scriptNonce) script.nonce = scriptNonce;
+    loadingMermaid = true;
+    script.addEventListener('load', () => {
+      loadingMermaid = false;
+      window.markviewRenderMermaid?.(main);
+    }, { once: true });
+    script.addEventListener('error', () => {
+      loadingMermaid = false;
+      script.remove();
+    }, { once: true });
+    document.head.append(script);
+  };
+  renderMermaid();
   const events = new EventSource('/events');
   let loadingDocument = false;
   const refreshVerdict = () => { if (!loadingDocument) window.markviewVerdict?.refresh(); };
@@ -134,6 +162,7 @@
       }
       window.markviewAttachCodeCopy();
       window.markviewReviewRefresh?.();
+      renderMermaid();
     }
     const currentNav = document.querySelector('[data-markview-nav]');
     const nextNav = next.querySelector('[data-markview-nav]');

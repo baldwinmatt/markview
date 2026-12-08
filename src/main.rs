@@ -2413,16 +2413,7 @@ fn inject_serve_shell(
     };
     let copy = serve_annotations::copy_hooks(&nonce_attr);
     let script = script.replacen("<script>", &format!("<script{nonce_attr}>"), 1);
-    let mermaid = serve_mermaid::hook(&html, &nonce_attr);
-    let mermaid = if mermaid.is_empty() {
-        mermaid
-    } else {
-        format!("{mermaid}\n")
-    };
-    html.replace(
-        "</body>",
-        &format!("{copy}\n{hooks}\n{script}\n{mermaid}</body>"),
-    )
+    html.replace("</body>", &format!("{copy}\n{hooks}\n{script}\n</body>"))
 }
 
 fn file_mtime(path: &Path) -> Option<SystemTime> {

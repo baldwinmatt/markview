@@ -214,6 +214,161 @@ async function verifyReview(session) {
   assert.ok(annotations.every(entry => entry.attached));
 }
 
+const fence = source => ['```mermaid', source, '```'].join('\n');
+
+// Defer selected requests at the browser transport. Released requests still
+// use the real sandboxed renderer and its normal result delivery.
+function installRenderGate() {
+  const postMessage = MessagePort.prototype.postMessage;
+  window.diagramGate = { hold: false, pending: [], delivered: [] };
+  const gate = window.diagramGate;
+  MessagePort.prototype.postMessage = function (message, ...args) {
+    if (!gate.hold || typeof message?.source !== 'string' || !Number.isInteger(message.id)) {
+      return postMessage.call(this, message, ...args);
+    }
+    gate.pending.push({
+      source: message.source,
+      release: () => {
+        const receive = ({ data }) => {
+          if (data?.id !== message.id) return;
+          this.removeEventListener('message', receive);
+          gate.delivered.push(typeof data.svg === 'string' ? 'diagram' : 'error');
+        };
+        this.addEventListener('message', receive);
+        postMessage.call(this, message, ...args);
+      },
+    });
+  };
+}
+
+async function verifyRefresh(session, file, reviewMode, network) {
+  await session.evaluate(`(${installRenderGate})()`);
+  const text = "document.querySelector('main').innerText";
+  const images = "[...document.querySelectorAll('main img')].map(img => decodeURIComponent(img.src))";
+  const revision = "document.querySelector('main').dataset.sourceRevision";
+  const pending = () => session.evaluate('diagramGate.pending.map(job => job.source)');
+  const delivered = () => session.evaluate('diagramGate.delivered');
+  const lookup = async body => (await loadReview(session)).annotations.find(entry => entry.body === body);
+  const anchorNames = ['Existing source comment', 'Before comment'];
+  const originalProseLines = reviewMode ? (await lookup('Before comment')).lines : null;
+  let lastKnownFenceLines;
+  const originalRevision = await session.evaluate(revision);
+
+  async function edit(heading, ...sections) {
+    await writeFile(file, ['# ' + heading, ...sections].join('\n\n'));
+    await until(() => session.evaluate(
+      `document.querySelector('main h1')?.textContent === ${JSON.stringify(heading)}`),
+      `The edited document did not refresh: ${heading}`);
+  }
+
+  async function waitForRequests(count) {
+    await until(async () => (await pending()).length === count,
+      `Expected ${count} pending diagram render requests`);
+    return pending();
+  }
+
+  async function release(count) {
+    const previous = (await delivered()).length;
+    await session.evaluate(`diagramGate.pending.splice(0, ${count}).map(job => job.release())`);
+    await until(async () => (await delivered()).length === previous + count,
+      'Released render results were not delivered');
+    return (await delivered()).slice(previous).sort();
+  }
+
+  await session.evaluate('diagramGate.hold = true');
+  await edit('Edited malformed fence',
+    'While refreshing prose',
+    'After 🐙 café',
+    fence('flowchart LR\n  First --> Second'),
+    fence('flowchart LR\n  %% changed\n  %% extra line\n  ChangedBroken -->'),
+    fence('flowchart LR\n  AddedNode --> Target'));
+  const changed = await waitForRequests(3);
+  assert.ok(changed.some(source => source.includes('First --> Second')));
+  assert.ok(changed.some(source => source.includes('ChangedBroken -->')));
+  assert.ok(changed.some(source => source.includes('AddedNode -->')));
+  assert.match(await session.evaluate(text), /ChangedBroken -->/);
+  assert.doesNotMatch(await session.evaluate(text), /Plain title|Mermaid error/);
+  await session.evaluate("document.querySelector('main .markview-copy-code').click()");
+  await until(() => session.evaluate("document.querySelector('main .markview-copy-code').textContent === 'Copied'"),
+    'Code copy did not work after refresh while diagrams were pending');
+  if (reviewMode) {
+    const currentRevision = await session.evaluate(revision);
+    assert.notEqual(currentRevision, originalRevision);
+    assert.equal((await loadReview(session)).source_revision, currentRevision);
+    await until(() => session.evaluate("document.querySelector('.markview-verdict button:enabled')?.textContent === 'Approve'"),
+      'The verdict controls were unavailable after refresh while diagrams were pending');
+    await selectText(session, 'While refreshing prose');
+    await commentOnSelection(session, 'Comment while refreshed diagrams are pending');
+    assert.equal((await lookup('Comment while refreshed diagrams are pending')).quote, 'While refreshing prose');
+    const fenceComment = await lookup('Existing source comment');
+    assert.ok(fenceComment.attached);
+    lastKnownFenceLines = fenceComment.lines;
+    const prose = await lookup('Before comment');
+    assert.equal(prose.attached, false);
+    assert.deepEqual(prose.lines, originalProseLines);
+  }
+  assert.deepEqual(await release(3), ['diagram', 'diagram', 'error']);
+  await until(() => session.evaluate(`${images}.length === 2 && /Mermaid error on line 4:/.test(${text})`),
+    'Changed source and diagnostic did not replace the old fallback');
+  assert.doesNotMatch(await session.evaluate(text), /Mermaid error on line 3:/);
+
+  await edit('Superseded body',
+    fence('flowchart LR\n  ObsoleteSuccess --> Target'),
+    fence('flowchart LR\n  ObsoleteFailure -->'));
+  await waitForRequests(2);
+  const repeatedRevision = await session.evaluate(revision);
+  if (reviewMode) {
+    const fenceComment = await lookup('Existing source comment');
+    assert.equal(fenceComment.attached, false);
+    assert.deepEqual(fenceComment.lines, lastKnownFenceLines);
+  }
+  // Request the same document again through the page's normal refresh path.
+  await session.evaluate('window.markviewReloadDocument()');
+  await waitForRequests(4);
+  assert.equal(await session.evaluate(revision), repeatedRevision);
+  assert.deepEqual(await release(2), ['diagram', 'error']);
+  assert.deepEqual(await session.evaluate(images), []);
+  assert.doesNotMatch(await session.evaluate(text), /Mermaid error/);
+
+  await edit('Recovered body',
+    'Before 🚀 naïve',
+    fence('flowchart LR\n  First --> Second'),
+    'After 🐙 café',
+    fence('flowchart LR\n  ChangedBroken --> Repaired'));
+  await waitForRequests(4);
+  assert.deepEqual(await release(2), ['diagram', 'error']);
+  assert.doesNotMatch(await session.evaluate(text), /Obsolete|Mermaid error/);
+  assert.deepEqual(await session.evaluate(images), []);
+
+  // Fail a later reload before it installs any body. This must not make
+  // pending renders for the recovered body stale.
+  network.failRefresh = true;
+  await session.evaluate('window.markviewReloadDocument()');
+  assert.equal(network.failRefresh, false);
+  assert.deepEqual(await release(2), ['diagram', 'diagram']);
+  await until(() => session.evaluate(`(() => {
+    const diagrams = ${images};
+    return diagrams.length === 2 && diagrams.some(svg => svg.includes('ChangedBroken') && svg.includes('Repaired'));
+  })()`), 'The recovered diagrams could not render after a failed refresh');
+  assert.doesNotMatch(await session.evaluate(text), /Mermaid error|Obsolete/);
+  if (reviewMode) {
+    for (const name of anchorNames) assert.ok((await lookup(name)).attached, name + ' did not reattach');
+  }
+}
+
+async function verifyFirstFenceAfterRefresh(session, file, origin) {
+  const plain = '# Awaiting first fence';
+  await writeFile(file, plain);
+  await session.send('Page.navigate', { url: origin });
+  await until(() => session.evaluate("document.querySelector('main h1')?.textContent === 'Awaiting first fence'"),
+    'The page without fences did not load');
+  assert.equal(await session.evaluate("document.querySelector('main img')"), null);
+  await writeFile(file, plain + '\n\n' + fence('flowchart LR\n  NewlyAdded --> Target'));
+  await until(() => session.evaluate(`[...document.querySelectorAll('main img')].some(img =>
+    decodeURIComponent(img.src).includes('NewlyAdded') && img.complete && img.naturalWidth)`),
+    'A fence added to a page that started without diagrams did not render');
+}
+
 async function main() {
   const reviewMode = process.argv.includes('--review');
   const mode = reviewMode ? '--review' : '--serve';
@@ -249,6 +404,7 @@ async function main() {
     const requests = [];
     const securityMessages = [];
     const held = [];
+    const network = { failRefresh: false };
     async function watch(sessionId) {
       await session.send('Network.enable', {}, sessionId);
       await session.send('Log.enable', {}, sessionId);
@@ -258,11 +414,15 @@ async function main() {
     session.on('Log.entryAdded', ({ entry }) => {
       if (entry.source === 'security') securityMessages.push(entry.text);
     });
-    session.on('Fetch.requestPaused', ({ requestId, request }, sessionId) => {
+    session.on('Fetch.requestPaused', ({ requestId, request, resourceType }, sessionId) => {
+      requests.push(request.url);
       const url = new URL(request.url);
       if (['http:', 'https:', 'file:'].includes(url.protocol) && url.origin !== origin) {
         void session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, sessionId);
-      } else if (url.pathname.endsWith('/mermaid-page.js')) held.push({ requestId, sessionId });
+      } else if (network.failRefresh && url.pathname === '/' && ['Fetch', 'XHR'].includes(resourceType)) {
+        network.failRefresh = false;
+        void session.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }, sessionId);
+      } else if (url.pathname.endsWith('/mermaid-page.js') && !held.length) held.push({ requestId, sessionId });
       else void session.send('Fetch.continueRequest', { requestId }, sessionId);
     });
     session.on('Target.attachedToTarget', async ({ sessionId }) => {
@@ -311,9 +471,6 @@ async function main() {
     assert.ok(await session.evaluate("[...document.querySelectorAll('main img')].every(img => img.naturalWidth > 45)"));
     assert.ok(page.diagrams.every(svg => !svg.includes('foreignObject')));
     assert.ok(page.diagrams.every(svg => !svg.includes('example.invalid')));
-    assert.deepEqual(requests.filter(url => /^(?:https?|file):/.test(url) && !url.startsWith(origin + '/')), []);
-    assert.ok(!requests.some(url => url.includes('/_markview/diagram-icon.png')));
-    assert.deepEqual(securityMessages, []);
     if (reviewMode) {
       // The isolated renderer has an opaque origin and cannot read the page token.
       assert.ok(await session.evaluate(`[...document.querySelectorAll('iframe')].some(frame =>
@@ -321,6 +478,11 @@ async function main() {
         frame.contentDocument === null)`));
       await verifyReview(session);
     }
+    await verifyRefresh(session, file, reviewMode, network);
+    await verifyFirstFenceAfterRefresh(session, file, origin);
+    assert.deepEqual(requests.filter(url => /^(?:https?|file):/.test(url) && !url.startsWith(origin + '/')), []);
+    assert.ok(!requests.some(url => url.includes('/_markview/diagram-icon.png')));
+    assert.deepEqual(securityMessages, []);
     console.log(`PASS Mermaid ${mode} browser acceptance`);
   } finally {
     session?.close();

@@ -5,6 +5,7 @@
   const nonce = document.currentScript.nonce || crypto.randomUUID();
   let renderer;
   let nextId = 0;
+  let installedGeneration;
   function openRenderer() {
     const channel = new MessageChannel();
     const frame = document.createElement('iframe');
@@ -45,10 +46,12 @@
     });
   }
 
-  async function renderFence(code) {
+  async function renderFence(main, code, generation) {
     const source = code.parentElement;
     const fence = source.closest('.markview-code-block') || source;
-    const review = fence.closest('main[data-source-revision]');
+    const isCurrent = () => generation === installedGeneration && main.isConnected &&
+      main.contains(fence) && fence.contains(code);
+    const review = main.matches('main[data-source-revision]') ? main : null;
     let controls;
     let toggle;
     if (review) {
@@ -72,7 +75,7 @@
       fence.before(controls);
     }
     const result = await renderSource(code.textContent);
-    if (!fence.isConnected) return;
+    if (!isCurrent()) return;
     if (typeof result.svg === 'string') {
       // An SVG loaded as an image cannot execute code, follow links, or load
       // external subresources. Its contents never enter the review page DOM.
@@ -83,7 +86,7 @@
       diagram.setAttribute('data-markview-review-exclude', '');
       try {
         await diagram.decode();
-        if (!fence.isConnected) return;
+        if (!isCurrent()) return;
         (controls || fence).before(diagram);
         fence.hidden = true;
         if (toggle) {
@@ -98,6 +101,7 @@
         }
         return;
       } catch {
+        if (!isCurrent()) return;
         result.error = 'Mermaid diagram output could not be displayed.';
       }
     }
@@ -107,9 +111,14 @@
     fence.after(diagnostic);
   }
 
-  const main = document.querySelector('main');
-  for (const code of main.querySelectorAll('pre > code.language-mermaid')) {
-    void renderFence(code);
-  }
-  main.dispatchEvent(new Event('markview-mermaid-visibility'));
+  window.markviewRenderMermaid = main => {
+    // The same source revision can be installed more than once. Track the
+    // lifetime of this body independently from its review revision.
+    const generation = Symbol();
+    installedGeneration = generation;
+    for (const code of main.querySelectorAll('pre > code.language-mermaid')) {
+      void renderFence(main, code, generation);
+    }
+    main.dispatchEvent(new Event('markview-mermaid-visibility'));
+  };
 })();

@@ -35,39 +35,56 @@ if (!globalThis.markviewMermaidReady) {
       frame.contentWindow.postMessage('markview-mermaid', '*', [channel.port2]);
     }, { once: true });
     document.body.append(frame);
-    channel.port1.start();
-    return { frame, port: channel.port1 };
+    const port = channel.port1;
+    const current = { pending: new Map() };
+    // Resolve every render still waiting on this renderer and drop it, so
+    // a hung or missing renderer never leaves later fences behind it.
+    current.discard = error => {
+      clearTimeout(loadTimer);
+      if (renderer === current) renderer = null;
+      frame.remove();
+      port.close();
+      for (const finish of [...current.pending.values()]) finish({ error });
+    };
+    current.ready = new Promise(resolve => { current.markReady = resolve; });
+    const loadTimer = setTimeout(() => current.discard(unavailable), 15000);
+    port.addEventListener('message', ({ data }) => {
+      if (data?.ready) {
+        clearTimeout(loadTimer);
+        current.markReady();
+      } else if (data?.unavailable) {
+        current.discard(unavailable);
+      } else {
+        current.pending.get(data?.id)?.(data);
+      }
+    });
+    port.start();
+    current.port = port;
+    return current;
   }
+
+  const unavailable = 'Mermaid renderer unavailable.';
 
   function renderSource(source) {
     const current = renderer ||= openRenderer();
-    const { frame, port } = current;
     const id = ++nextId;
     return new Promise(resolve => {
+      let timeout;
       function finish(result) {
         clearTimeout(timeout);
-        port.removeEventListener('message', receive);
+        current.pending.delete(id);
         resolve(result);
       }
-      function unavailable() {
-        if (renderer === current) {
-          renderer = null;
-          frame.remove();
-          port.close();
-        }
-        finish({ error: 'Mermaid renderer unavailable.' });
-      }
-      function receive({ data }) {
-        if (data?.ready) current.ready = true;
-        else if (data?.unavailable) unavailable();
-        else if (data?.id === id) finish(data);
-      }
-      const timeout = setTimeout(() => {
-        if (!current.ready) unavailable();
-        else finish({ error: 'Mermaid renderer timed out.' });
-      }, 15000);
-      port.addEventListener('message', receive);
-      port.postMessage({ id, source });
+      current.pending.set(id, finish);
+      // The time limit covers rendering, not loading the bundle.
+      void current.ready.then(() => {
+        if (!current.pending.has(id)) return;
+        current.port.postMessage({ id, source });
+        timeout = setTimeout(() => {
+          finish({ error: 'Mermaid renderer timed out.' });
+          current.discard(unavailable);
+        }, 15000);
+      });
     });
   }
 

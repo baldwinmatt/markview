@@ -780,8 +780,14 @@ fn validate_selection(projection: &TextProjection, selection: &Selection) -> Res
     let quote = projection
         .quote(selection.range.clone())
         .expect("validated range");
-    if selection.quote.is_some() && quote.chars().count() > 1_000 {
-        return Err(Error::Invalid("selected quote exceeds 1,000 characters"));
+    // A whole diagram is capped at the renderer's source limit.
+    let (limit, message) = if selection.quote.is_some() {
+        (1_000, "selected quote exceeds 1,000 characters")
+    } else {
+        (50_000, "selected diagram exceeds 50,000 characters")
+    };
+    if quote.chars().count() > limit {
+        return Err(Error::Invalid(message));
     }
     Ok(quote)
 }

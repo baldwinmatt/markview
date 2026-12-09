@@ -695,7 +695,7 @@ function createMarkviewReview(root, mount, submit, {
     const diagramButton = event.target.closest('[data-markview-mermaid-comment]');
     if (diagramButton) {
       const code = diagramButton.closest('[data-markview-mermaid-fence]')?.querySelector('pre > code.language-mermaid');
-      if (!code) return;
+      if (!code || !canAdd || pending.has(key)) return;
       const range = document.createRange();
       range.selectNodeContents(code);
       const offsets = markviewReviewOffsets(textPoints(), range);

@@ -37,7 +37,7 @@
     }
     while (start >= 0 && start < lines.length && !lines[start].trim()) start++;
     const offset = Math.max(0, start);
-    return { header, body: lines.slice(offset).join('\n'), offset };
+    return { header, body: lines.slice(offset).join('\n'), offset, headerLines: header ? 3 : 0 };
   }
 
   function rejectResources(source) {
@@ -91,7 +91,7 @@
   async function render({ id, source }, reply) {
     const container = document.createElement('div');
     document.body.append(container);
-    const { header, body, offset } = prepare(source);
+    const { header, body, offset, headerLines } = prepare(source);
     try {
       if (source.length > maxTextSize) throw new Error('Diagram exceeds the Mermaid source size limit.');
       rejectResources(body);
@@ -101,8 +101,8 @@
       const message = String(error.message || error);
       const reported = error.hash?.loc?.first_line ?? error.line
         ?? Number(message.match(/parse error on line (\d+)/i)?.[1]);
-      const line = Number.isInteger(reported) && reported > 0
-        ? offset + reported
+      const line = Number.isInteger(reported) && reported > headerLines
+        ? offset + reported - headerLines
         : null;
       const detail = /^parse error/i.test(message)
         ? 'Invalid diagram syntax.'

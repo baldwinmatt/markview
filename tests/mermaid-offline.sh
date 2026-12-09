@@ -9,7 +9,11 @@ esac
 test "$#" -eq 1 && test -x "$cli"
 suite="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/mermaid.browser.cjs"
 node=$(command -v node)
-browser=${MARKVIEW_BROWSER:-$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)}
+browser=${MARKVIEW_BROWSER:-$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)}
+if [ -z "$browser" ]; then
+    echo "No Chrome or Chromium found; set MARKVIEW_BROWSER." >&2
+    exit 2
+fi
 
 run_offline() {
     # Create the namespace as root and drop privileges before running the suite.

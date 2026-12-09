@@ -92,9 +92,8 @@ if (!globalThis.markviewMermaidReady) {
         const toggle = group.querySelector('[data-markview-mermaid-toggle]');
         if (toggle) {
           toggle.hidden = false;
-          function visibilityChanged() {
+          const visibilityChanged = () =>
             main.dispatchEvent(new CustomEvent('markview-mermaid-visibility', { detail: group }));
-          }
           toggle.addEventListener('click', () => {
             source.hidden = !source.hidden;
             toggle.textContent = source.hidden ? 'Show source' : 'Hide source';

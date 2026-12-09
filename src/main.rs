@@ -1699,13 +1699,10 @@ fn handle_connection(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let request_path = parts.next().unwrap_or("/");
-    let annotation_asset = serve_annotations::static_asset(request_path)
-        .map(|(mime, body)| (mime, body.as_bytes(), serve_annotations::STATIC_CACHE));
-    let static_asset = annotation_asset.or_else(|| {
-        serve_mermaid::asset(request_path)
-            .map(|(mime, body)| (mime, body, serve_annotations::STATIC_CACHE))
-    });
-    if let Some((content_type, body, cache)) = static_asset {
+    let static_asset = serve_annotations::static_asset(request_path)
+        .map(|(mime, body)| (mime, body.as_bytes()))
+        .or_else(|| serve_mermaid::asset(request_path));
+    if let Some((content_type, body)) = static_asset {
         // Static and public, so it is read as leniently as any page asset.
         let result = if matches!(method, "GET" | "HEAD") {
             write_response_headers(
@@ -1714,7 +1711,7 @@ fn handle_connection(
                 content_type,
                 body,
                 method == "HEAD",
-                cache,
+                serve_annotations::STATIC_CACHE,
             )
         } else {
             write_response(

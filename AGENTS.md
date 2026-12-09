@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Use GitHub Issues for `baldwinmatt/markview`. For issue and ticket workflows, read `docs/agents/issue-tracker.md`.
+Keep Wayfinder maps, their decision tickets, and standalone grilling tickets in `.scratch/`. Use GitHub Issues for project issues and implementation specs. Read `docs/agents/issue-tracker.md` before either workflow.
 
 ### Triage labels
 

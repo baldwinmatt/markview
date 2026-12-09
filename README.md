@@ -77,16 +77,13 @@ On daemon startup failure, read the log path printed by the launcher with `cat`,
 
 ### Mermaid diagrams
 
-A fenced `mermaid` block renders as a static diagram in `--serve` and
-`--review`. The renderer is bundled with the CLI, so rendering works offline.
-The source is visible while rendering is pending. If a fence fails, Markview
-shows the source and a short diagnostic at that fence. Edits trigger a new
-render on live refresh.
+A fenced `mermaid` block renders as a diagram in `--serve` and `--review`. The
+renderer is bundled, so it works offline. The source shows until the diagram is
+ready, and stays in place with a short error if the diagram is invalid.
 
-In review pages, use **Comment on diagram** to attach a comment to the whole
-fence. Use **Show source** to select specific Mermaid text or comment on a
-selection that crosses the fence. Run `markview --third-party-notices` for the
-bundled licenses and notices.
+In review pages, **Comment on diagram** comments on the whole fence and
+**Show source** lets you select specific text. `markview --third-party-notices`
+prints the bundled licenses.
 
 ### Request a collection verdict
 
@@ -110,6 +107,198 @@ comments if a session ends without a verdict.
 The default port is ephemeral. For SSH, use `--no-open` with a fixed
 `--port` and forward the same port on both sides, for example
 `ssh -L 8080:localhost:8080 user@host`.
+
+### Review comments
+
+```sh
+markview --serve --annotate --open notes.md
+markview --annotations notes.md docs/
+markview --annotations --include-resolved notes.md
+```
+
+| Option | Effect |
+| --- | --- |
+| `--annotate` | With `--serve`, enable adding and changing review comments in the browser. Without it, existing comments are shown read-only. |
+| `--annotations` | List open comments for the given Markdown files or directories as Markdown, with current line numbers. It is a mode of its own and cannot be combined with `--serve`, `--html` or `--width`. |
+| `--include-resolved` | With `--annotations`, also list resolved comments, after the open ones. |
+
+Select rendered text and click **Comment** or press Ctrl/Cmd+Shift+K, or
+choose **Comment on document**. A selection can hold at most 1,000 characters.
+Use Cmd/Ctrl+Enter to save the comment and Escape to cancel it; Escape asks
+first if the draft has text. Choose **Edit**, **Resolve**, **Reopen**, or **Delete**
+on a card; **Delete** asks for confirmation in the card. Existing comments are
+available for read-only review with `--serve` alone. In macOS Preview, comments
+share the table-of-contents sidebar, which opens when you start a comment. Use
+**View → Add Comment** (Cmd+Shift+K) on a selection. Save a dirty or untitled
+tab before adding a comment.
+New comments have four quick labels. **Question**, **Needs a test**,
+**Out of scope**, and **Nit** save a blank draft immediately or prefix
+a draft that already has text.
+
+Single-key shortcuts are on by default in the browser and macOS Preview.
+Use the **Single-key shortcuts** toggle in the annotations panel to turn
+them off. The browser remembers the choice for its current origin. The
+macOS app saves it in its preferences.
+Hover over the **?** next to the toggle or activate it to see the shortcuts,
+even when they are off.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | Focus the next or previous visible annotation, wrapping at the ends. |
+| `c` | Comment on the selection or, with no selection, on the document. |
+| `e` | Edit the focused comment. |
+| `r` | Resolve or reopen the focused comment. |
+| `Escape` | Cancel the composer or clear the focused annotation. |
+
+The browser and GUI update when the shared Markdown store changes. A comment
+whose text is missing or ambiguous stays visible as **Detached** with its
+last-known lines. It reattaches when Markview finds a unique match again.
+
+Markview canonicalizes the document path and picks the nearest ancestor
+with a `.markview/annotations/` directory. Otherwise it uses the nearest
+ancestor with a `.git` entry, or the document's own directory outside Git.
+Paths mirror the source tree below that root. For example, repository file
+`docs/notes.md` maps to `.markview/annotations/docs/notes.md`. Commit
+`.markview/` to share the Markdown comments, or add `.markview/` to
+`.gitignore` for local review. Exclude the generated `*.markview-lock` files
+if you commit comments. Store files are created with ordinary permissions
+(your umask applies) and keep their mode when Markview rewrites them.
+
+`/_markview/` is a reserved route prefix, like `/events`. A directory named
+`_markview` at the top of a served directory is not served; Markview prints a
+warning naming it at startup. The annotation endpoint under that prefix
+answers only when the page is opened as `localhost:<port>` or
+`127.0.0.1:<port>`. Opened through any other host name, the page is read-only
+and says where to open it instead.
+
+Agents can run `markview --annotations <FILE or DIR>...` to see open comments
+and current lines: text comments in document order, then whole-document
+comments, then detached ones. Each document's output names its store file,
+relative to the working directory when the store is below it. A document that
+cannot be listed is reported on stderr as `error: <document>: <problem>`; the
+others are still listed and the command exits non-zero. After addressing a
+comment, change its header from `[open]` to `[resolved]` in the store. A
+section header must stay exactly `## a<N> [open|resolved] <anchor>`: a
+different case, an extra space or a trailing space turns it into comment text,
+which the listing warns about. Markview locks its own writes and
+compares the on-disk file immediately before committing. A direct edit can
+still race between that comparison and the final rename or removal. Re-read
+the store immediately before editing it and verify the intended change after
+saving.
+
+### Alerts and code copy
+
+Start a blockquote with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, or
+`[!CAUTION]` to render a GitHub alert. The terminal shows a bold title, and
+HTML uses a titled border that stays visible in print.
+
+In the browser and macOS Preview, hover over a code block or Tab to its
+**Copy** button to copy the displayed code, including indentation and the
+trailing newline. On touch devices, the button is always visible.
+
+### Diff blocks
+
+Use a fenced code block with a case-insensitive label: `diff`, `patch`, or
+`udiff`. Diff row colours are always on in the GUI,
+`--html` output, and `--serve` pages, and follow the light or dark theme.
+The terminal renderer shows diff code without row colouring. Only Rust keyword
+highlighting requires the `highlight` Cargo feature.
+
+Added lines (`+`) are green, removed lines (`-`) are red, and hunk headers
+(`@@`) are blue. File and git preamble headers use neutral, bold text, including
+mode changes and rename/copy metadata. After a hunk header, comment lines such
+as `--- removed comment` are deletions, while ordinary context stays uncoloured.
+Format-patch separators and signatures also stay uncoloured.
+
+````markdown
+```diff
+--- a/example.txt
++++ b/example.txt
+@@ -1 +1 @@
+-old text
++new text
+```
+````
+
+### macOS GUI
+
+```sh
+cargo run --features gui --bin markview-gui -- README.md docs/notes.md
+```
+
+With no files, the GUI opens piped stdin as an untitled tab, or restores the previous session's tabs.
+
+The GUI renders Markdown through the system WebKit view and includes:
+
+- Toolbar actions for Open, Edit/Preview, Save, Refresh, Print, sidebar visibility, auto-refresh, theme selection, recent files, and find-in-document.
+- A per-tab Markdown editor: toggle a tab into a plain-text editor (Cmd+E), edit the raw source, and toggle back to a live preview. Unsaved tabs show a dirty indicator; Cmd+S (or File > Save) writes the active tab back to its file, prompting for a destination if the tab has none yet.
+- Right-click a tab and choose Edit to open that document's editor, or Copy Path to copy its full canonical file path (the resolved target for a symlink). Copy Path is disabled for untitled documents.
+- The editor highlights Markdown syntax, shows spelling squiggles on macOS for prose and link labels, excluding code, link destinations, bare URLs, autolinks, reference definitions, and HTML markup/blocks, and offers a collapsible Markdown syntax reference beside the source. The editor soft-wraps within the available window space and has no separate resize handle. Standard Cut, Copy, Paste, Undo, and Redo shortcuts are available.
+- Tabs for multiple open documents, including per-tab close buttons and overflow scrolling.
+- Relative links to Markdown files open in a new tab, resolved beside the linking document. Links from unsaved untitled documents show an error instead.
+- External `http` and `https` links ask for confirmation (Cancel or Open in Browser) before opening in the default browser.
+- Markdown document registration for bundled `.app` builds.
+- A sidebar with the table of contents and review comments for file-backed Preview tabs.
+- Auto-refresh for file-backed tabs when files change on disk, with a modified indicator when auto-refresh is disabled or a tab has unsaved edits.
+- Scroll preservation when switching tabs or refreshing content.
+- Drag-and-drop opening for `.md`, `.markdown`, and `.mdown` files.
+- Local preferences for theme, sidebar visibility, auto-refresh, window size, recent files, and restoring the last open files.
+
+Preferences are stored locally in `~/Library/Application Support/markview/preferences.conf` on macOS.
+
+Run `markview --help` or `markview-gui --help` for the same option summary in the terminal.
+
+## Design
+
+- Pluggable frontends: `FrontendRenderer` separates document input from terminal and HTML output.
+- Shared rendered model: `RenderedDocument` exposes HTML body content and heading navigation data for alternate frontend engines.
+- Proper GUI rendering: the GUI path renders Markdown to HTML/CSS and displays it in the system WebKit WebView on macOS, with toolbar actions and tabs handled through a small Rust/WebView bridge.
+- Portable core: parsing and rendering live in the library; GUI dependencies are optional behind the `gui` feature.
+- Fast enough for local viewing: the terminal renderer is single-pass, and the GUI uses the OS web engine instead of embedding a browser runtime.
+- Local app bundle: `packaging/macos/bundle.sh` wraps the Cargo-built GUI binary in `target/macos/Markview.app` with app metadata, a small icon, and Markdown document registration.
+- Local packaging: `make package-macos` creates `target/dist/markview-<version>-macos.zip` from a release app bundle.
+- CI-ready: GitHub Actions runs formatting, clippy, CLI/core tests, and macOS GUI feature checks.
+- Release-ready: pushing a `v*` tag packages the macOS app and publishes a GitHub release with the zip attached.
+- Tested: terminal rendering, HTML rendering, app tab/refresh state, CLI behavior, and frontend substitution are covered by unit and integration tests.
+
+See the [architecture guide](docs/architecture.md) for the core types, GUI flow, persistence, packaging, and release process. The [roadmap](docs/roadmap.md) tracks project plans, and [architecture decision records](docs/adrs/) explain the design choices.
+
+## Development workflow
+
+`make test` runs both Rust test configurations, `node --test tests/editor.test.cjs` and `node --test tests/review.test.cjs`. The review tests run the shared annotation script against a small stub DOM: text normalisation, offset-to-range conversion, selection capture, drafts, confirmation prompts, messages and focus. The editor tests cover source preservation, tokenizer edge cases, UTF-16 spelling marks, revision checks, and shifting marks through edits. Rust GUI tests cover IPC parsing, model editing, canonical Copy Path targets, parser-based spelling exclusions, and native spelling ranges. Real WKWebView checks on 2026-10-19 verified reused-editor focus, initial caret position, matching wrapped textarea/overlay geometry with tabs/CJK/emoji, available-space layout, input refresh, and Find exclusions. These checks do not establish a large-document performance budget.
+
+Every commit should be reviewed before starting the next task:
+
+1. Commit the focused change.
+2. Run the review workflow described in the [code review guide](docs/code-reviewer.md) against that commit's diff.
+3. Write the review output as `review-<identifier>.md`.
+4. Address all valid critical and major findings immediately.
+5. Amend the original commit with the fixes before proceeding.
+
+Minor findings may be fixed immediately, explicitly deferred in the review file, or turned into follow-up work.
+
+## For agents
+
+Load the `markview` skill ([skills/markview/SKILL.md](skills/markview/SKILL.md)) before running `markview`. It holds the workflow for each task, and this section holds the reference it points to.
+
+### Agent skill
+
+The repo ships a `markview` agent skill ([skills/markview/SKILL.md](skills/markview/SKILL.md)) that teaches a coding agent to request a human verdict or serve a Markdown directory as a browsable local site. For ordinary serving, it installs the CLI if missing, checks for servers already running, starts `markview --serve --recurse --daemon --port 0` from `/tmp/.markview`, checks the URL, and reports how to stop the server.
+
+Install the published repository version with the [skills CLI](https://github.com/vercel-labs/skills):
+
+```sh
+npx skills add baldwinmatt/markview
+```
+
+The skills CLI installs into the current project by default; add `--global` for a user-wide installation. Unpushed changes in this checkout are available through the repository install command only after they are pushed.
+
+To use this checkout immediately, copy its contents by hand, for example for Claude Code:
+
+```sh
+mkdir -p ~/.claude/skills/markview
+cp -R skills/markview/. ~/.claude/skills/markview/
+```
 
 ### Agent HTTP API
 
@@ -254,190 +443,10 @@ after saving comments, then verify that each document still has the
 returns exactly `{"finished":true}` and every write is `409` with
 `"finished":true`.
 
-### Review comments
+### Mermaid in agent workflows
 
-```sh
-markview --serve --annotate --open notes.md
-markview --annotations notes.md docs/
-markview --annotations --include-resolved notes.md
-```
-
-| Option | Effect |
-| --- | --- |
-| `--annotate` | With `--serve`, enable adding and changing review comments in the browser. Without it, existing comments are shown read-only. |
-| `--annotations` | List open comments for the given Markdown files or directories as Markdown, with current line numbers. It is a mode of its own and cannot be combined with `--serve`, `--html` or `--width`. |
-| `--include-resolved` | With `--annotations`, also list resolved comments, after the open ones. |
-
-Select rendered text and click **Comment** or press Ctrl/Cmd+Shift+K, or
-choose **Comment on document**. A selection can hold at most 1,000 characters.
-Use Cmd/Ctrl+Enter to save the comment and Escape to cancel it; Escape asks
-first if the draft has text. Choose **Edit**, **Resolve**, **Reopen**, or **Delete**
-on a card; **Delete** asks for confirmation in the card. Existing comments are
-available for read-only review with `--serve` alone. In macOS Preview, comments
-share the table-of-contents sidebar, which opens when you start a comment. Use
-**View → Add Comment** (Cmd+Shift+K) on a selection. Save a dirty or untitled
-tab before adding a comment.
-New comments have four quick labels. **Question**, **Needs a test**,
-**Out of scope**, and **Nit** save a blank draft immediately or prefix
-a draft that already has text.
-
-Single-key shortcuts are on by default in the browser and macOS Preview.
-Use the **Single-key shortcuts** toggle in the annotations panel to turn
-them off. The browser remembers the choice for its current origin. The
-macOS app saves it in its preferences.
-Hover over the **?** next to the toggle or activate it to see the shortcuts,
-even when they are off.
-
-| Key | Action |
-| --- | --- |
-| `j` / `k` | Focus the next or previous visible annotation, wrapping at the ends. |
-| `c` | Comment on the selection or, with no selection, on the document. |
-| `e` | Edit the focused comment. |
-| `r` | Resolve or reopen the focused comment. |
-| `Escape` | Cancel the composer or clear the focused annotation. |
-
-The browser and GUI update when the shared Markdown store changes. A comment
-whose text is missing or ambiguous stays visible as **Detached** with its
-last-known lines. It reattaches when Markview finds a unique match again.
-
-Markview canonicalizes the document path and picks the nearest ancestor
-with a `.markview/annotations/` directory. Otherwise it uses the nearest
-ancestor with a `.git` entry, or the document's own directory outside Git.
-Paths mirror the source tree below that root. For example, repository file
-`docs/notes.md` maps to `.markview/annotations/docs/notes.md`. Commit
-`.markview/` to share the Markdown comments, or add `.markview/` to
-`.gitignore` for local review. Exclude the generated `*.markview-lock` files
-if you commit comments. Store files are created with ordinary permissions
-(your umask applies) and keep their mode when Markview rewrites them.
-
-`/_markview/` is a reserved route prefix, like `/events`. A directory named
-`_markview` at the top of a served directory is not served; Markview prints a
-warning naming it at startup. The annotation endpoint under that prefix
-answers only when the page is opened as `localhost:<port>` or
-`127.0.0.1:<port>`. Opened through any other host name, the page is read-only
-and says where to open it instead.
-
-Agents can run `markview --annotations <FILE or DIR>...` to see open comments
-and current lines: text comments in document order, then whole-document
-comments, then detached ones. Each document's output names its store file,
-relative to the working directory when the store is below it. A document that
-cannot be listed is reported on stderr as `error: <document>: <problem>`; the
-others are still listed and the command exits non-zero. After addressing a
-comment, change its header from `[open]` to `[resolved]` in the store. A
-section header must stay exactly `## a<N> [open|resolved] <anchor>`: a
-different case, an extra space or a trailing space turns it into comment text,
-which the listing warns about. Markview locks its own writes and
-compares the on-disk file immediately before committing. A direct edit can
-still race between that comparison and the final rename or removal. Re-read
-the store immediately before editing it and verify the intended change after
-saving.
-
-### Alerts and code copy
-
-Start a blockquote with `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, or
-`[!CAUTION]` to render a GitHub alert. The terminal shows a bold title, and
-HTML uses a titled border that stays visible in print.
-
-In the browser and macOS Preview, hover over a code block or Tab to its
-**Copy** button to copy the displayed code, including indentation and the
-trailing newline. On touch devices, the button is always visible.
-
-### Diff blocks
-
-Use a fenced code block with a case-insensitive label: `diff`, `patch`, or
-`udiff`. Diff row colours are always on in the GUI,
-`--html` output, and `--serve` pages, and follow the light or dark theme.
-The terminal renderer shows diff code without row colouring. Only Rust keyword
-highlighting requires the `highlight` Cargo feature.
-
-Added lines (`+`) are green, removed lines (`-`) are red, and hunk headers
-(`@@`) are blue. File and git preamble headers use neutral, bold text, including
-mode changes and rename/copy metadata. After a hunk header, comment lines such
-as `--- removed comment` are deletions, while ordinary context stays uncoloured.
-Format-patch separators and signatures also stay uncoloured.
-
-````markdown
-```diff
---- a/example.txt
-+++ b/example.txt
-@@ -1 +1 @@
--old text
-+new text
-```
-````
-
-### macOS GUI
-
-```sh
-cargo run --features gui --bin markview-gui -- README.md docs/notes.md
-```
-
-With no files, the GUI opens piped stdin as an untitled tab, or restores the previous session's tabs.
-
-The GUI renders Markdown through the system WebKit view and includes:
-
-- Toolbar actions for Open, Edit/Preview, Save, Refresh, Print, sidebar visibility, auto-refresh, theme selection, recent files, and find-in-document.
-- A per-tab Markdown editor: toggle a tab into a plain-text editor (Cmd+E), edit the raw source, and toggle back to a live preview. Unsaved tabs show a dirty indicator; Cmd+S (or File > Save) writes the active tab back to its file, prompting for a destination if the tab has none yet.
-- Right-click a tab and choose Edit to open that document's editor, or Copy Path to copy its full canonical file path (the resolved target for a symlink). Copy Path is disabled for untitled documents.
-- The editor highlights Markdown syntax, shows spelling squiggles on macOS for prose and link labels, excluding code, link destinations, bare URLs, autolinks, reference definitions, and HTML markup/blocks, and offers a collapsible Markdown syntax reference beside the source. The editor soft-wraps within the available window space and has no separate resize handle. Standard Cut, Copy, Paste, Undo, and Redo shortcuts are available.
-- Tabs for multiple open documents, including per-tab close buttons and overflow scrolling.
-- Relative links to Markdown files open in a new tab, resolved beside the linking document. Links from unsaved untitled documents show an error instead.
-- External `http` and `https` links ask for confirmation (Cancel or Open in Browser) before opening in the default browser.
-- Markdown document registration for bundled `.app` builds.
-- A sidebar with the table of contents and review comments for file-backed Preview tabs.
-- Auto-refresh for file-backed tabs when files change on disk, with a modified indicator when auto-refresh is disabled or a tab has unsaved edits.
-- Scroll preservation when switching tabs or refreshing content.
-- Drag-and-drop opening for `.md`, `.markdown`, and `.mdown` files.
-- Local preferences for theme, sidebar visibility, auto-refresh, window size, recent files, and restoring the last open files.
-
-Preferences are stored locally in `~/Library/Application Support/markview/preferences.conf` on macOS.
-
-Run `markview --help` or `markview-gui --help` for the same option summary in the terminal.
-
-## Agent skill
-
-The repo ships a `markview` agent skill ([skills/markview/SKILL.md](skills/markview/SKILL.md)) that teaches a coding agent to request a human verdict or serve a Markdown directory as a browsable local site. For ordinary serving, it installs the CLI if missing, checks for servers already running, starts `markview --serve --recurse --daemon --port 0` from `/tmp/.markview`, checks the URL, and reports how to stop the server.
-
-Install the published repository version with the [skills CLI](https://github.com/vercel-labs/skills):
-
-```sh
-npx skills add baldwinmatt/markview
-```
-
-The skills CLI installs into the current project by default; add `--global` for a user-wide installation. Unpushed changes in this checkout are available through the repository install command only after they are pushed.
-
-To use this checkout immediately, copy its contents by hand, for example for Claude Code:
-
-```sh
-mkdir -p ~/.claude/skills/markview
-cp -R skills/markview/. ~/.claude/skills/markview/
-```
-
-## Design
-
-- Pluggable frontends: `FrontendRenderer` separates document input from terminal and HTML output.
-- Shared rendered model: `RenderedDocument` exposes HTML body content and heading navigation data for alternate frontend engines.
-- Proper GUI rendering: the GUI path renders Markdown to HTML/CSS and displays it in the system WebKit WebView on macOS, with toolbar actions and tabs handled through a small Rust/WebView bridge.
-- Portable core: parsing and rendering live in the library; GUI dependencies are optional behind the `gui` feature.
-- Fast enough for local viewing: the terminal renderer is single-pass, and the GUI uses the OS web engine instead of embedding a browser runtime.
-- Local app bundle: `packaging/macos/bundle.sh` wraps the Cargo-built GUI binary in `target/macos/Markview.app` with app metadata, a small icon, and Markdown document registration.
-- Local packaging: `make package-macos` creates `target/dist/markview-<version>-macos.zip` from a release app bundle.
-- CI-ready: GitHub Actions runs formatting, clippy, CLI/core tests, and macOS GUI feature checks.
-- Release-ready: pushing a `v*` tag packages the macOS app and publishes a GitHub release with the zip attached.
-- Tested: terminal rendering, HTML rendering, app tab/refresh state, CLI behavior, and frontend substitution are covered by unit and integration tests.
-
-See the [architecture guide](docs/architecture.md) for the core types, GUI flow, persistence, packaging, and release process. The [roadmap](docs/roadmap.md) tracks project plans, and [architecture decision records](docs/adrs/) explain the design choices.
-
-## Development workflow
-
-`make test` runs both Rust test configurations, `node --test tests/editor.test.cjs` and `node --test tests/review.test.cjs`. The review tests run the shared annotation script against a small stub DOM: text normalisation, offset-to-range conversion, selection capture, drafts, confirmation prompts, messages and focus. The editor tests cover source preservation, tokenizer edge cases, UTF-16 spelling marks, revision checks, and shifting marks through edits. Rust GUI tests cover IPC parsing, model editing, canonical Copy Path targets, parser-based spelling exclusions, and native spelling ranges. Real WKWebView checks on 2026-10-19 verified reused-editor focus, initial caret position, matching wrapped textarea/overlay geometry with tabs/CJK/emoji, available-space layout, input refresh, and Find exclusions. These checks do not establish a large-document performance budget.
-
-Every commit should be reviewed before starting the next task:
-
-1. Commit the focused change.
-2. Run the review workflow described in the [code review guide](docs/code-reviewer.md) against that commit's diff.
-3. Write the review output as `review-<identifier>.md`.
-4. Address all valid critical and major findings immediately.
-5. Amend the original commit with the fixes before proceeding.
-
-Minor findings may be fixed immediately, explicitly deferred in the review file, or turned into follow-up work.
+A `mermaid` fence is source text in `markdown` and `projected_text`, so quote
+diagram text from `projected_text` like any other text. The API has no
+whole-diagram comment: anchor a comment on the diagram's own source lines.
+The browser renders diagrams, so the server cannot tell you whether one is
+valid. Ask the reviewer, or check the page, before calling a diagram correct.

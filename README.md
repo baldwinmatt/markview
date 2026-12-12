@@ -131,6 +131,9 @@ available for read-only review with `--serve` alone. In macOS Preview, comments
 share the table-of-contents sidebar, which opens when you start a comment. Use
 **View → Add Comment** (Cmd+Shift+K) on a selection. Save a dirty or untitled
 tab before adding a comment.
+**Copy open comments as Markdown** puts the document's saved open comments on
+the clipboard in the `--annotations` format, for pasting into an agent or chat.
+It also works on read-only `--serve` pages and leaves the comments untouched.
 New comments have four quick labels. **Question**, **Needs a test**,
 **Out of scope**, and **Nit** save a blank draft immediately or prefix
 a draft that already has text.

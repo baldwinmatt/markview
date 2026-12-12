@@ -797,8 +797,27 @@ test('a read-only page lists comments without any way to change them', async () 
   const card = panel.querySelector('.markview-review-card');
   assert.equal(card.querySelector('.markview-review-label').textContent, 'a1 · Lines 2–3 · Intro > Scope · Detached');
   assert.equal(card.querySelector('blockquote').textContent, 'quoted');
-  assert.deepEqual(panel.querySelectorAll('button').filter(button => button.visible).map(button => button.textContent), ['?']);
+  assert.deepEqual(panel.querySelectorAll('button').filter(button => button.visible).map(button => button.textContent), ['Copy open comments as Markdown', '?']);
   assert.equal(panel.querySelector('form').visible, false);
+});
+
+test('a served page copies the saved open comments as Markdown with the browser clipboard', async () => {
+  const page = createPage();
+  const written = [];
+  const urls = [];
+  page.context.navigator = {clipboard: {writeText: async text => { written.push(text); }}};
+  page.fetch = async url => {
+    urls.push(url);
+    return url.endsWith('&format=markdown')
+      ? {ok: true, status: 200, text: async () => '# Annotations: doc.md\n'}
+      : response(200, review('store-1', [comment('a1')]));
+  };
+  await page.context.markviewServeReview('/doc.md', null, 7878);
+  const copy = page.document.querySelector('.markview-review').querySelectorAll('button').find(b => b.textContent === 'Copy open comments as Markdown');
+  copy.click();
+  await page.settle();
+  assert.ok(urls.includes('/_markview/annotations?doc=%2Fdoc.md&format=markdown'), urls.join());
+  assert.deepEqual(written, ['# Annotations: doc.md\n']);
 });
 
 test('a comment over 10,000 characters is refused with a message and kept as a draft', async () => {
@@ -860,6 +879,35 @@ test('an edit draft made against an older list offers the latest version', () =>
   page.button('Use latest version').click();
   assert.equal(page.button('Save comment').disabled, false);
   assert.equal(JSON.parse(page.storage.get('markview-review:doc')).store_revision, 'store-2');
+});
+
+test('open comments copy as Markdown, in read-only panels too, and not when there are none', async () => {
+  let copies = 0;
+  let fail = false;
+  const page = directPage(undefined, {copyOpen: async () => { copies++; if (fail) throw new Error('denied'); }});
+  page.review.show('doc', 'source-1', false, false);
+  page.review.update(review('store-1', [comment('a1', {status: 'resolved'})]));
+  assert.equal(page.panel.querySelectorAll('button').find(b => b.textContent === 'Copy open comments as Markdown').disabled, true);
+  page.review.update(review('store-2', [comment('a1'), comment('a2', {status: 'resolved'})]));
+  const copy = () => page.button('Copy open comments as Markdown');
+  assert.equal(copy().disabled, false);
+  copy().click();
+  assert.equal(copy().disabled, true, 'a second click waits for the first');
+  await page.settle();
+  assert.equal(copies, 1);
+  assert.equal(page.find('.markview-review-message').textContent, 'Copied open comments as Markdown.');
+  assert.equal(page.cards().length, 1, 'copying leaves the comments in place');
+  fail = true;
+  copy().click();
+  await page.settle();
+  assert.equal(page.find('.markview-review-message').textContent, 'Could not copy comments.');
+});
+
+test('a panel without a copy transport offers no copy action', () => {
+  const page = directPage();
+  page.review.show('doc', 'source-1', false, false);
+  page.review.update(review('store-1', [comment('a1')]));
+  assert.equal(page.button('Copy open comments as Markdown'), undefined);
 });
 
 test('clicking a highlight focuses its card and clicking a card scrolls to its highlight', () => {

@@ -228,10 +228,86 @@ impl Review {
         output.push_str("]}");
         output
     }
+
+    /// Appends this review as the Markdown that `markview --annotations` prints
+    /// for one document: open comments, plus resolved ones on request.
+    pub fn write_listing(
+        &self,
+        output: &mut String,
+        file: &Path,
+        store: &Path,
+        include_resolved: bool,
+    ) {
+        let _ = writeln!(
+            output,
+            "# Annotations: {}\nStore: {} (change `[open]` to `[resolved]` there once addressed)\n",
+            file.display(),
+            store.display()
+        );
+        let resolved = self
+            .annotations
+            .iter()
+            .filter(|record| record.status == Status::Resolved)
+            .count();
+        if resolved == self.annotations.len() {
+            let _ = writeln!(output, "No open annotations for {}.\n", file.display());
+        }
+        for record in &self.annotations {
+            if record.status == Status::Resolved && !include_resolved {
+                continue;
+            }
+            let _ = write!(output, "## a{} · ", record.id);
+            match record.lines {
+                Some((first, last)) if first == last => {
+                    let _ = write!(output, "line {first}");
+                }
+                Some((first, last)) => {
+                    let _ = write!(output, "lines {first}-{last}");
+                }
+                None => output.push_str("document"),
+            }
+            if let Some(section) = &record.section {
+                let _ = write!(output, " · {section}");
+            }
+            if !record.attached {
+                output.push_str(" · detached");
+            }
+            if record.status == Status::Resolved {
+                output.push_str(" · resolved");
+            }
+            output.push('\n');
+            if let Some(quote) = &record.quote {
+                let _ = writeln!(output, "> {quote}");
+            }
+            let _ = writeln!(output, "\n{}\n", record.body);
+        }
+        if !include_resolved && resolved > 0 {
+            let label = if resolved == 1 {
+                "annotation"
+            } else {
+                "annotations"
+            };
+            let _ = writeln!(output, "{resolved} resolved {label} not shown.\n");
+        }
+    }
 }
 
 fn json_optional(value: Option<&str>) -> String {
     value.map_or("null".to_owned(), json_string)
+}
+
+/// `path` as shown beside the working directory: relative when it lies
+/// below it, so a listing can be pasted straight into an editor or command.
+pub fn cwd_relative(path: &Path) -> String {
+    std::env::current_dir()
+        .and_then(|cwd| cwd.canonicalize())
+        .ok()
+        .and_then(|cwd| {
+            path.strip_prefix(cwd)
+                .ok()
+                .map(|rest| rest.display().to_string())
+        })
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 pub fn json_string(value: &str) -> String {

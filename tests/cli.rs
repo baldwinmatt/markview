@@ -2239,6 +2239,50 @@ fn post_annotation(port: u16, token: &str, form: &str) -> String {
 }
 
 #[test]
+fn serve_annotations_offers_open_comments_as_the_annotations_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = dir.path().join("review.md");
+    std::fs::write(&doc, "one\n\nthree\n").unwrap();
+    let store_dir = dir.path().join(".markview/annotations");
+    std::fs::create_dir_all(&store_dir).unwrap();
+    let store = store_dir.join("review.md");
+    std::fs::write(
+        &store,
+        "## a1 [open] line 3\n\nPlease reword this line.\n\n## a2 [resolved] document\n\nAlready done.\n\n## a3 [open] document\n\nOverall note.\n",
+    )
+    .unwrap();
+    let before = std::fs::read_to_string(&store).unwrap();
+    // A read-only session: the listing needs no write token.
+    let server =
+        ServeProcess::try_start_with_env(&[&doc], 0, false, false, false, None, false).unwrap();
+    let route = "/_markview/annotations?doc=%2Freview.md&format=markdown";
+    let response = http_get_local(server.port, route);
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("Content-Type: text/markdown; charset=utf-8"));
+    assert!(response.contains("Cache-Control: no-store"));
+    let body = response.split("\r\n\r\n").nth(1).unwrap();
+    assert!(body.starts_with("# Annotations: "), "{body}");
+    assert!(body.contains("review.md\nStore: "), "{body}");
+    assert!(
+        body.contains("## a1 · line 3 · detached\n\nPlease reword this line.\n"),
+        "{body}"
+    );
+    assert!(
+        body.contains("## a3 · document\n\nOverall note.\n"),
+        "{body}"
+    );
+    assert!(!body.contains("Already done."), "{body}");
+    assert!(body.contains("1 resolved annotation not shown."), "{body}");
+    assert_eq!(std::fs::read_to_string(&store).unwrap(), before);
+
+    let missing = http_get_local(
+        server.port,
+        "/_markview/annotations?doc=%2Fnope.md&format=markdown",
+    );
+    assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+}
+
+#[test]
 fn serve_annotations_accepts_writes_next_to_a_hand_edited_section() {
     let dir = tempfile::tempdir().unwrap();
     let doc = dir.path().join("review.md");

@@ -80,7 +80,8 @@ function markviewReviewOffsets(points, range) {
 let markviewShortcutHelpId = 0;
 
 function createMarkviewReview(root, mount, submit, {
-  reveal = () => {}, shortcuts = true, saveShortcuts = () => {}, shortcutsBlocked = () => false
+  reveal = () => {}, shortcuts = true, saveShortcuts = () => {}, shortcutsBlocked = () => false,
+  copyOpen = null
 } = {}) {
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -117,6 +118,21 @@ function createMarkviewReview(root, mount, submit, {
   const toolbar = element('header', 'markview-review-toolbar');
   const count = element('strong');
   const whole = button('Comment on document', () => startDraft({op: 'add'}, {control: whole}));
+  // Present only when the host can put the saved open comments on the clipboard.
+  let copying = false;
+  const copyOpenButton = button('Copy open comments as Markdown', async () => {
+    if (copying) return;
+    const documentKey = key;
+    copying = true;
+    render();
+    let result = 'Copied open comments as Markdown.';
+    try { await copyOpen(); } catch { result = 'Could not copy comments.'; }
+    copying = false;
+    setMessage(result, documentKey);
+    render();
+    setTimeout(() => { if (errors.get(documentKey) === result) setMessage('', documentKey); }, 3000);
+  });
+  copyOpenButton.hidden = !copyOpen;
   const resolvedLabel = element('label');
   const resolvedToggle = element('input');
   resolvedToggle.type = 'checkbox';
@@ -198,7 +214,7 @@ function createMarkviewReview(root, mount, submit, {
   selectionNote.setAttribute('role', 'status');
   actions.append(save, cancel, retry);
   composer.append(quote, labels, body, actions);
-  toolbar.append(count, whole, resolvedLabel, shortcutControls, shortcutHelp);
+  toolbar.append(count, whole, copyOpenButton, resolvedLabel, shortcutControls, shortcutHelp);
   panel.append(toolbar, composer, message, cards);
   mount.append(panel);
   document.body.append(selectionButton, selectionNote);
@@ -552,6 +568,7 @@ function createMarkviewReview(root, mount, submit, {
     const openCount = entries.filter(entry => entry.status === 'open').length;
     panel.hidden = !key || (!writable && !entries.length && !errors.get(key));
     whole.hidden = !writable || !canAdd;
+    copyOpenButton.disabled = copying || openCount === 0;
     resolvedToggle.checked = Boolean(showResolved.get(key));
     resolvedLabel.hidden = !entries.some(entry => entry.status === 'resolved');
     count.textContent = openCount + (openCount === 1 ? ' open comment' : ' open comments');
@@ -807,6 +824,18 @@ function markviewServeReview(route, token, port, blockingReview) {
     saveShortcuts: enabled => {
       try { localStorage.setItem('markview-single-key-shortcuts', enabled ? 'on' : 'off'); }
       catch { /* Preference storage is optional. */ }
+    },
+    // Hand the clipboard the pending request itself: Safari drops the user's
+    // click by the time a fetched string is ready to write.
+    copyOpen: () => {
+      const text = fetch(endpoint + '?doc=' + encodeURIComponent(root.dataset.markviewRoute || route) + '&format=markdown', {cache: 'no-store'})
+        .then(response => {
+          if (!response.ok) throw new Error('Could not load comments.');
+          return response.text();
+        });
+      return window.ClipboardItem
+        ? navigator.clipboard.write([new ClipboardItem({'text/plain': text.then(value => new Blob([value], {type: 'text/plain'}))})])
+        : text.then(value => navigator.clipboard.writeText(value));
     }
   });
   const verdict = blockingReview ? createMarkviewVerdict(root, review, token) : null;

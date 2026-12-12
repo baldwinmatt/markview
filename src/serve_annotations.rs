@@ -576,6 +576,10 @@ pub(super) fn annotations_endpoint(
     } = exchange;
     let result = match (request.method.as_str(), body) {
         ("GET" | "HEAD", _) => {
+            let (query, markdown) = match query.strip_suffix("&format=markdown") {
+                Some(query) => (query, true),
+                None => (*query, false),
+            };
             let Some(route) = query_document(query) else {
                 return exchange.fail(stream, "400 Bad Request", "expected a document route");
             };
@@ -586,6 +590,9 @@ pub(super) fn annotations_endpoint(
                     "document route or store is unavailable",
                 );
             };
+            if markdown {
+                return open_comments_markdown(stream, exchange, document);
+            }
             page_review(initial, document).map(Some)
         }
         ("POST", Some(body)) => {
@@ -631,6 +638,38 @@ pub(super) fn annotations_endpoint(
             stream,
             "404 Not Found",
             "document route or store is unavailable",
+        ),
+        Err(error) => respond_error(stream, exchange, error, "annotation store is unavailable"),
+    }
+}
+
+/// A document's open comments as the Markdown `--annotations` prints, for
+/// the panel's copy action.
+fn open_comments_markdown(
+    stream: &mut TcpStream,
+    exchange: &Exchange,
+    document: &super::ServedDocument,
+) -> io::Result<()> {
+    let config = &exchange.initial;
+    let listing = page_review(config, document).and_then(|review| {
+        let location = config.served_location(document)?;
+        let mut output = String::new();
+        review.write_listing(
+            &mut output,
+            Path::new(&annotations::cwd_relative(&location.document)),
+            Path::new(&annotations::cwd_relative(&location.path)),
+            false,
+        );
+        Ok(output)
+    });
+    match listing {
+        Ok(output) => write_response_headers(
+            stream,
+            "200 OK",
+            "text/markdown; charset=utf-8",
+            output.as_bytes(),
+            exchange.head(),
+            "Cache-Control: no-store\r\n",
         ),
         Err(error) => respond_error(stream, exchange, error, "annotation store is unavailable"),
     }

@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use markview::annotations::{self, Error, Location, Review, Status, TextProjection};
 
-use super::{format_annotations, ServeConfig, ServedDocument};
+use super::{ServeConfig, ServedDocument};
 
 pub const ENDPOINT: &str = "/_markview/review";
 const CHANGED: Error =
@@ -488,11 +488,10 @@ impl Snapshot {
                 continue;
             }
             has_records = true;
-            format_annotations(
+            doc.review.write_listing(
                 &mut output,
                 doc.path.strip_prefix(cwd).unwrap_or(&doc.path),
                 doc.store.strip_prefix(cwd).unwrap_or(&doc.store),
-                &doc.review,
                 false,
             );
         }

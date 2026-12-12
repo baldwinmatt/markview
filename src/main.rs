@@ -118,18 +118,6 @@ fn list_annotations(
     inputs: &[String],
     include_resolved: bool,
 ) -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
-    // Store paths are canonical. Shown relative to the working directory
-    // they can be pasted straight into an editor or another command.
-    let cwd = std::env::current_dir()
-        .and_then(|cwd| cwd.canonicalize())
-        .ok();
-    let relative = |path: &Path| -> String {
-        cwd.as_deref()
-            .and_then(|cwd| path.strip_prefix(cwd).ok())
-            .unwrap_or(path)
-            .display()
-            .to_string()
-    };
     let mut output = String::new();
     let mut failed = false;
     let mut seen = std::collections::HashSet::new();
@@ -154,7 +142,7 @@ fn list_annotations(
             if !is_markdown_path(&file) {
                 return Err(format!("input is not Markdown: {}", file.display()).into());
             }
-            match document_annotations(&file, is_dir, include_resolved, &relative, &mut seen) {
+            match document_annotations(&file, is_dir, include_resolved, &mut seen) {
                 Ok(Some(listing)) => {
                     has_stores = true;
                     output.push_str(&listing);
@@ -196,11 +184,10 @@ fn document_annotations(
     file: &Path,
     from_directory: bool,
     include_resolved: bool,
-    relative: &dyn Fn(&Path) -> String,
     seen: &mut std::collections::HashSet<PathBuf>,
 ) -> Result<Option<String>, String> {
     let location = annotations::resolve(file).map_err(|error| error.to_string())?;
-    let store = relative(&location.path);
+    let store = annotations::cwd_relative(&location.path);
     let in_store = |error: &dyn std::fmt::Display| format!("{store}: {error}");
     let bytes = annotations::snapshot(&location).map_err(|error| in_store(&error))?;
     if from_directory && bytes.is_none() {
@@ -226,74 +213,8 @@ fn document_annotations(
     }
 
     let mut output = String::new();
-    format_annotations(
-        &mut output,
-        file,
-        Path::new(&store),
-        &review,
-        include_resolved,
-    );
+    review.write_listing(&mut output, file, Path::new(&store), include_resolved);
     Ok(Some(output))
-}
-
-fn format_annotations(
-    output: &mut String,
-    file: &Path,
-    store: &Path,
-    review: &annotations::Review,
-    include_resolved: bool,
-) {
-    let _ = writeln!(
-        output,
-        "# Annotations: {}\nStore: {} (change `[open]` to `[resolved]` there once addressed)\n",
-        file.display(),
-        store.display()
-    );
-    let resolved = review
-        .annotations
-        .iter()
-        .filter(|record| record.status == annotations::Status::Resolved)
-        .count();
-    if resolved == review.annotations.len() {
-        let _ = writeln!(output, "No open annotations for {}.\n", file.display());
-    }
-    for record in &review.annotations {
-        if record.status == annotations::Status::Resolved && !include_resolved {
-            continue;
-        }
-        let _ = write!(output, "## a{} · ", record.id);
-        match record.lines {
-            Some((first, last)) if first == last => {
-                let _ = write!(output, "line {first}");
-            }
-            Some((first, last)) => {
-                let _ = write!(output, "lines {first}-{last}");
-            }
-            None => output.push_str("document"),
-        }
-        if let Some(section) = &record.section {
-            let _ = write!(output, " · {section}");
-        }
-        if !record.attached {
-            output.push_str(" · detached");
-        }
-        if record.status == annotations::Status::Resolved {
-            output.push_str(" · resolved");
-        }
-        output.push('\n');
-        if let Some(quote) = &record.quote {
-            let _ = writeln!(output, "> {quote}");
-        }
-        let _ = writeln!(output, "\n{}\n", record.body);
-    }
-    if !include_resolved && resolved > 0 {
-        let label = if resolved == 1 {
-            "annotation"
-        } else {
-            "annotations"
-        };
-        let _ = writeln!(output, "{resolved} resolved {label} not shown.\n");
-    }
 }
 
 #[derive(Debug)]

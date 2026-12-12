@@ -272,9 +272,17 @@ fn page_review(
     config: &ServeConfig,
     document: &super::ServedDocument,
 ) -> Result<annotations::Review, Error> {
+    page_review_at(config, document).map(|(_, review)| review)
+}
+
+/// `page_review` with the location it was read from.
+fn page_review_at(
+    config: &ServeConfig,
+    document: &super::ServedDocument,
+) -> Result<(annotations::Location, annotations::Review), Error> {
     use serve_review::DocumentProblem;
     let (location, source) = read_served_source(config, document, None)?;
-    config
+    let review = config
         .review_cache
         .read(&location, &source)
         .map_err(|error| {
@@ -287,7 +295,8 @@ fn page_review(
                 error,
                 status,
             )
-        })
+        })?;
+    Ok((location, review))
 }
 
 /// A served document's location and source. A failure names the document
@@ -576,11 +585,8 @@ pub(super) fn annotations_endpoint(
     } = exchange;
     let result = match (request.method.as_str(), body) {
         ("GET" | "HEAD", _) => {
-            let (query, markdown) = match query.strip_suffix("&format=markdown") {
-                Some(query) => (query, true),
-                None => (*query, false),
-            };
-            let Some(route) = query_document(query) else {
+            let markdown_query = query.strip_suffix("&format=markdown");
+            let Some(route) = query_document(markdown_query.unwrap_or(query)) else {
                 return exchange.fail(stream, "400 Bad Request", "expected a document route");
             };
             let Some(document) = initial.document_for_route(&route) else {
@@ -590,7 +596,7 @@ pub(super) fn annotations_endpoint(
                     "document route or store is unavailable",
                 );
             };
-            if markdown {
+            if markdown_query.is_some() {
                 return open_comments_markdown(stream, exchange, document);
             }
             page_review(initial, document).map(Some)
@@ -651,8 +657,7 @@ fn open_comments_markdown(
     document: &super::ServedDocument,
 ) -> io::Result<()> {
     let config = &exchange.initial;
-    let listing = page_review(config, document).and_then(|review| {
-        let location = config.served_location(document)?;
+    let listing = page_review_at(config, document).map(|(location, review)| {
         let mut output = String::new();
         review.write_listing(
             &mut output,
@@ -660,7 +665,7 @@ fn open_comments_markdown(
             Path::new(&annotations::cwd_relative(&location.path)),
             false,
         );
-        Ok(output)
+        output
     });
     match listing {
         Ok(output) => write_response_headers(

@@ -1,4 +1,4 @@
-function createMarkviewVerdict(page, review, token) {
+function createMarkviewVerdict(page, review, token, mayDecide) {
   const endpoint = '/_markview/review';
   const bar = document.createElement('section');
   bar.className = 'markview-verdict';
@@ -17,7 +17,9 @@ function createMarkviewVerdict(page, review, token) {
   const approve = button('Approve', () => finish('approved'));
   const changes = button('Request changes', () => finish('changes'));
   const retry = button('Retry review summary', () => refresh());
-  bar.append(scope, status, approve, changes, retry);
+  // Someone who may only comment still watches for the verdict, which makes
+  // their page read-only.
+  bar.append(scope, status, ...(mayDecide ? [approve, changes] : []), retry);
   const slot = document.querySelector('[data-markview-verdict]');
   if (slot) slot.append(bar);
   else document.body.prepend(bar);

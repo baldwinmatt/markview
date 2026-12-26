@@ -105,6 +105,15 @@ be restarted with it: the token cannot be added to a running server, and
 `--annotate` or `--review` is required as well. When `can_annotate` is `false`,
 say so rather than falling back to editing the store file.
 
+### Reviewers who are not the user
+
+Behind a proxy that signs people in, `--trust-user-header <NAME>` (with
+`--annotate` or `--review`) tells reviewers apart; `--owner <EMAIL>` names the
+user and `--default-role commenter` lets the others comment. Use it only for a
+header the proxy overwrites. The startup output has a one-time owner link: give
+it to the user alone. The API then writes as `agent` and cannot give the
+verdict. See the README's *Reviewer identity and permissions*.
+
 ## Read and address saved comments
 
 Run `markview --annotations <FILE or DIR>...` for open comments, current

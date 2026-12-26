@@ -3,13 +3,13 @@ use std::io::{self, BufReader};
 use std::net::TcpStream;
 use std::time::Instant;
 
-use markview::annotations::{self, json_string, push_json_string};
+use markview::annotations::{self, json_string, push_json_string, Actor};
 
 use super::serve_annotations::{
     annotations_endpoint, json_response, post_body, query_document, read_served_source,
     respond_error, review_endpoint, token_matches, Exchange, HttpRequest, Writes,
 };
-use super::{write_response_headers, ServeConfig, ServedDocument};
+use super::{serve_identity, write_response_headers, ServeConfig, ServedDocument};
 
 /// The version of this API, as the catalog reports it and the path spells it.
 pub const API_VERSION: u32 = 1;
@@ -87,7 +87,7 @@ pub fn catalog(config: &ServeConfig) -> String {
 }
 
 /// What `GET /annotations` and every write answer: one review.
-fn annotations_json(review: &annotations::Review) -> String {
+fn annotations_json(review: &annotations::Review, _: Option<&Actor>) -> String {
     let mut output = String::with_capacity(128 + review.annotations.len() * 256);
     output.push_str(r#"{"source_revision":"#);
     push_json_string(&mut output, &review.source_revision);
@@ -127,6 +127,10 @@ fn annotations_json(review: &annotations::Review) -> String {
         }
         output.push_str(r#","client_id":"#);
         optional_json(&mut output, record.client_id.as_deref());
+        if let Some(author) = &record.author {
+            output.push_str(r#","author":"#);
+            push_json_string(&mut output, author);
+        }
         output.push('}');
     }
     output.push_str("]}");
@@ -269,9 +273,15 @@ pub(super) fn handle(
         }
         _ => None,
     };
+    let actor = initial
+        .session
+        .identity
+        .as_ref()
+        .map(|_| serve_identity::agent());
     match session {
+        // With identity on, `api_access` has already refused a verdict.
         Some(session) if route == "review" => {
-            review_endpoint(stream, exchange, session, body.as_deref())
+            review_endpoint(stream, exchange, session, body.as_deref(), None)
         }
         _ => annotations_endpoint(
             stream,
@@ -281,6 +291,7 @@ pub(super) fn handle(
                 revision: annotations::RevisionPolicy::Required,
                 live_config: true,
                 render: annotations_json,
+                actor,
             },
         ),
     }

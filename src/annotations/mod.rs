@@ -1,3 +1,4 @@
+mod access;
 #[cfg(unix)]
 mod paths;
 #[cfg(not(unix))]
@@ -9,6 +10,7 @@ mod store;
 mod unsupported;
 mod watch;
 
+pub use access::{Actor, Role, OWNER_ID};
 pub use paths::{
     read_canonical_source, read_canonical_source_limited, read_source, read_source_limited,
     resolve, Location,
@@ -39,6 +41,8 @@ pub const FORM_CAP: usize = 160 * 1024;
 pub enum Error {
     Invalid(&'static str),
     Conflict(&'static str),
+    /// The actor's role does not allow the operation.
+    Forbidden(&'static str),
     /// One annotation, by ID, that stops the store from being written.
     Section(u64, &'static str),
     Io(io::Error),
@@ -47,7 +51,9 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid(message) | Self::Conflict(message) => f.write_str(message),
+            Self::Invalid(message) | Self::Conflict(message) | Self::Forbidden(message) => {
+                f.write_str(message)
+            }
             Self::Section(id, problem) => write!(f, "annotation a{id} {problem}"),
             Self::Io(error) => error.fmt(f),
         }
@@ -123,6 +129,9 @@ pub struct ResolvedAnnotation {
     pub range: Option<Range<usize>>,
     /// The key a client gave when adding it, so a retried add can find it.
     pub client_id: Option<String>,
+    /// Who wrote it, when that was recorded.
+    pub author: Option<String>,
+    pub author_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,6 +191,8 @@ impl Review {
                 attached: record.lines.is_none() || range.is_some(),
                 range,
                 client_id: record.metadata.get(CLIENT_ID).cloned(),
+                author: record.metadata.get(AUTHOR).cloned(),
+                author_id: record.metadata.get(AUTHOR_ID).cloned(),
             })
             .collect();
         // Open before resolved. Within each: text comments in document
@@ -207,6 +218,12 @@ impl Review {
     }
 
     pub fn json(&self) -> String {
+        self.json_for(None)
+    }
+
+    /// `json`, also saying what `actor` may do to each comment, so a page can
+    /// offer only the controls that will be accepted.
+    pub fn json_for(&self, actor: Option<&Actor>) -> String {
         let mut output = format!(
             "{{\"source_revision\":{},\"store_revision\":{},\"annotations\":[",
             json_string(&self.source_revision),
@@ -224,6 +241,25 @@ impl Review {
             });
             let _ = write!(output, "{{\"id\":\"a{}\",\"status\":\"{}\",\"body\":{},\"quote\":{},\"lines\":{lines},\"section\":{},\"attached\":{},\"range\":{range},\"client_id\":{}}}",
                 record.id, record.status.label(), json_string(&record.body), json_optional(record.quote.as_deref()), json_optional(record.section.as_deref()), record.attached, json_optional(record.client_id.as_deref()));
+            if let Some(author) = &record.author {
+                output.pop();
+                let _ = write!(output, ",\"author\":{}}}", json_string(author));
+            }
+            if let Some(actor) = actor {
+                let author = record.author_id.as_deref();
+                let toggled = match record.status {
+                    Status::Open => Status::Resolved,
+                    Status::Resolved => Status::Open,
+                };
+                output.pop();
+                let _ = write!(
+                    output,
+                    ",\"can_edit\":{},\"can_delete\":{},\"can_set_status\":{}}}",
+                    actor.can_edit(author),
+                    actor.can_delete(author),
+                    actor.can_set_status(author, toggled)
+                );
+            }
         }
         output.push_str("]}");
         output
@@ -274,6 +310,9 @@ impl Review {
             }
             if record.status == Status::Resolved {
                 output.push_str(" · resolved");
+            }
+            if let Some(author) = &record.author {
+                let _ = write!(output, " · by {author}");
             }
             output.push('\n');
             if let Some(quote) = &record.quote {
@@ -487,7 +526,18 @@ impl ReviewCache {
     /// Applies `operation` and remembers the result, so the read that
     /// follows a write is already answered.
     pub fn mutate(&self, location: &Location, operation: Operation) -> Result<Review, Error> {
-        let (projection, review) = mutate_with(location, operation, &mut |source| {
+        self.mutate_as(location, operation, None)
+    }
+
+    /// `mutate` for a known `actor`, whose role is checked against the store
+    /// as it is under the lock.
+    pub fn mutate_as(
+        &self,
+        location: &Location,
+        operation: Operation,
+        actor: Option<&Actor>,
+    ) -> Result<Review, Error> {
+        let (projection, review) = mutate_with(location, operation, actor, &mut |source| {
             self.projection(location, source)
         })?;
         self.0.resolutions.fetch_add(1, Ordering::Relaxed);
@@ -570,6 +620,8 @@ pub struct Selection {
 
 /// The metadata key that holds the idempotency key of an add.
 const CLIENT_ID: &str = "client_id";
+const AUTHOR: &str = "author";
+const AUTHOR_ID: &str = "author_id";
 
 /// What an add may be conditional on, besides its source revision.
 #[derive(Debug, Default)]
@@ -893,8 +945,13 @@ type Project<'a> = &'a mut dyn FnMut(&str) -> Arc<TextProjection>;
 fn mutate_with(
     location: &Location,
     operation: Operation,
+    actor: Option<&Actor>,
     project: Project<'_>,
 ) -> Result<(Arc<TextProjection>, Review), Error> {
+    // A refused role must not leave a store directory behind.
+    if actor.is_some_and(|actor| !actor.can_comment()) {
+        return Err(Error::Forbidden("your role does not allow commenting"));
+    }
     // Reject invalid or stale adds before creating directories, then validate
     // again against the source read under the lock.
     // A retried add (it names a client id) may be stale against the source
@@ -933,7 +990,7 @@ fn mutate_with(
         .parent(matches!(&operation, Operation::Add { .. }))?
         .ok_or(Error::Conflict("annotation store changed on disk"))?;
     let lock = parent.lock().inspect_err(|_| parent.discard(None))?;
-    let result = mutate_locked(location, &parent, operation, project);
+    let result = mutate_locked(location, &parent, operation, actor, project);
     if result.is_err() {
         parent.discard(Some(&lock));
     }
@@ -944,6 +1001,7 @@ fn mutate_locked(
     location: &Location,
     parent: &paths::Parent,
     operation: Operation,
+    actor: Option<&Actor>,
     project: Project<'_>,
 ) -> Result<(Arc<TextProjection>, Review), Error> {
     if resolve(&location.document)?.path != location.path {
@@ -988,6 +1046,14 @@ fn mutate_locked(
                 .ok_or(Error::Invalid("annotation IDs exhausted"))?;
             let mut record = Annotation::new(id, body);
             record.metadata.insert("created".to_owned(), utc_now());
+            if let Some(actor) = actor {
+                record
+                    .metadata
+                    .insert(AUTHOR.to_owned(), actor.name.clone());
+                record
+                    .metadata
+                    .insert(AUTHOR_ID.to_owned(), actor.id.clone());
+            }
             if let Some(client_id) = guard.client_id {
                 record.metadata.insert(CLIENT_ID.to_owned(), client_id);
             }
@@ -1013,6 +1079,9 @@ fn mutate_locked(
                 .iter()
                 .position(|record| record.id == id)
                 .ok_or(Error::Conflict("annotation no longer exists"))?;
+            if let Some(actor) = actor {
+                permit(actor, &store.annotations[index], &change)?;
+            }
             match change {
                 Change::Edit(body) => store.annotations[index].body = body,
                 Change::Status(status) => store.annotations[index].status = status,
@@ -1050,6 +1119,22 @@ fn mutate_locked(
     }
     parent.commit(bytes.as_deref(), content.as_deref())?;
     Ok((projection, review))
+}
+
+fn permit(actor: &Actor, record: &Annotation, change: &Change) -> Result<(), Error> {
+    let author = record.metadata.get(AUTHOR_ID).map(String::as_str);
+    let (allowed, refusal) = match change {
+        Change::Edit(_) => (
+            actor.can_edit(author),
+            "only the author can edit this comment",
+        ),
+        Change::Delete => (actor.can_delete(author), "you cannot delete this comment"),
+        Change::Status(status) => (
+            actor.can_set_status(author, *status),
+            "you cannot resolve or reopen this comment",
+        ),
+    };
+    allowed.then_some(()).ok_or(Error::Forbidden(refusal))
 }
 
 fn utc_now() -> String {

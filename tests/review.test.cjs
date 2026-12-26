@@ -1838,3 +1838,14 @@ test('a live reload copies the review attributes of <main> only when the new pag
   await liveReload(page, events, {});
   assert.deepEqual(attributes(), {});
 });
+
+test('a card names its author and offers only what the server allows', async () => {
+  const page = await servePage(() => response(200, review('store-1', [
+    comment('a1', {author: 'kim', can_edit: false, can_delete: false, can_set_status: true}),
+    comment('a2', {can_edit: false, can_delete: false, can_set_status: false})
+  ])));
+  const [theirs, locked] = page.panel.querySelectorAll('.markview-review-card');
+  assert.match(theirs.querySelector('.markview-review-label').textContent, /by kim/);
+  assert.deepEqual(theirs.querySelectorAll('button').map(button => button.textContent), ['Resolve']);
+  assert.equal(locked.querySelectorAll('button').length, 0);
+});

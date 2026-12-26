@@ -15,6 +15,17 @@ use super::{
 
 const ENDPOINT: &str = "/_markview/annotations";
 const HEAD_CAP: usize = 32 * 1024;
+/// The headers the strict parser reads. A repeat of one is refused, and none
+/// can be named as the trusted user header.
+pub const INTERPRETED_HEADERS: [&str; 7] = [
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "x-markview-token",
+    "authorization",
+    "if-none-match",
+];
 const HOST_SCAN_CAP: usize = 256 * 1024;
 
 pub fn reserved(target: &str) -> bool {
@@ -90,6 +101,13 @@ pub struct PageHeaders {
     pub cookie: Option<String>,
 }
 
+/// The text after a header's colon.
+fn header_value(value: &[u8]) -> String {
+    String::from_utf8_lossy(&value[1..])
+        .trim_matches([' ', '\t'])
+        .to_owned()
+}
+
 /// Reads an ordinary request's headers without the strict parser's rules:
 /// any line ending, any bytes. A repeated `Host` or user header, or a request
 /// that does not end within the cap and deadline, yields nothing, so the
@@ -113,18 +131,17 @@ pub fn lenient_headers(
             continue;
         };
         let (name, value) = line.split_at(colon);
-        let value = String::from_utf8_lossy(&value[1..]);
-        let value = value.trim_matches([' ', '\t']).to_owned();
         let single = if name.eq_ignore_ascii_case(b"host") {
             &mut headers.host
         } else if user_header.is_some_and(|user| name.eq_ignore_ascii_case(user.as_bytes())) {
             &mut headers.user
         } else {
-            if name.eq_ignore_ascii_case(b"cookie") {
-                headers.cookie = Some(value);
+            if user_header.is_some() && name.eq_ignore_ascii_case(b"cookie") {
+                headers.cookie = Some(header_value(value));
             }
             continue;
         };
+        let value = header_value(value);
         if single.replace(value).is_some() {
             return None;
         }
@@ -255,16 +272,8 @@ impl HttpRequest {
                 return Err(bad_request());
             }
             let key = key.to_ascii_lowercase();
-            if (matches!(
-                key.as_str(),
-                "host"
-                    | "content-length"
-                    | "content-type"
-                    | "transfer-encoding"
-                    | "x-markview-token"
-                    | "authorization"
-                    | "if-none-match"
-            ) || user_header.is_some_and(|user| key == user || key == "cookie"))
+            if (INTERPRETED_HEADERS.contains(&key.as_str())
+                || user_header.is_some_and(|user| key == user || key == "cookie"))
                 && headers
                     .insert(key, value.trim_matches([' ', '\t']).to_owned())
                     .is_some()
@@ -567,27 +576,15 @@ pub(super) fn review_endpoint(
     let config = shared.read().expect("config lock").clone();
     let result = match (request.method.as_str(), body) {
         ("GET" | "HEAD", _) => session.summary(&config).map(|json| (json, None)),
-        ("POST", Some(_)) if actor.is_some_and(|actor| !actor.can_approve()) => {
-            return exchange.fail(
-                stream,
-                "403 Forbidden",
-                "your role does not allow giving the verdict",
-            )
-        }
         ("POST", Some(body)) => session
-            .finish(
-                &config,
-                body,
-                actor.map(|actor| actor.name.as_str()),
-                || {
-                    // `try_read`: this runs under the session lock, which a
-                    // save takes while holding the config lock. A rescan
-                    // that is publishing right now is a conflict too.
-                    shared
-                        .try_read()
-                        .is_ok_and(|published| Arc::ptr_eq(&published, &config))
-                },
-            )
+            .finish(&config, body, actor, || {
+                // `try_read`: this runs under the session lock, which a
+                // save takes while holding the config lock. A rescan
+                // that is publishing right now is a conflict too.
+                shared
+                    .try_read()
+                    .is_ok_and(|published| Arc::ptr_eq(&published, &config))
+            })
             .map(|result| ("{\"finished\":true}".to_owned(), Some(result))),
         _ => return exchange.fail(stream, "405 Method Not Allowed", "method not allowed"),
     };

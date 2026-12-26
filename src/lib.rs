@@ -515,15 +515,34 @@ pub struct Cli {
     pub annotations: bool,
     pub include_resolved: bool,
     pub annotate: bool,
-    /// The header an authenticating proxy names the reviewer in.
-    pub trust_user_header: Option<String>,
-    pub owner: Option<String>,
-    pub default_role: Option<String>,
+    pub identity: IdentityOptions,
     pub recurse: bool,
     pub open: bool,
     pub daemon: bool,
     pub help: bool,
     pub third_party_notices: bool,
+}
+
+/// The reviewer identity flags.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IdentityOptions {
+    /// The header an authenticating proxy names the reviewer in.
+    pub header: Option<String>,
+    pub owner: Option<String>,
+    pub default_role: Option<String>,
+}
+
+impl IdentityOptions {
+    /// The flags that parse back to these options, for `--daemon`.
+    pub fn args(&self) -> impl Iterator<Item = [&str; 2]> {
+        [
+            ("--trust-user-header", &self.header),
+            ("--owner", &self.owner),
+            ("--default-role", &self.default_role),
+        ]
+        .into_iter()
+        .filter_map(|(flag, value)| value.as_deref().map(|value| [flag, value]))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -550,9 +569,7 @@ impl Cli {
         let mut annotations = false;
         let mut include_resolved = false;
         let mut annotate = false;
-        let mut trust_user_header = None;
-        let mut owner = None;
-        let mut default_role = None;
+        let mut identity = IdentityOptions::default();
         let mut recurse = false;
         let mut open = false;
         let mut daemon = false;
@@ -569,14 +586,16 @@ impl Cli {
                 "--include-resolved" => include_resolved = true,
                 "--annotate" => annotate = true,
                 "--trust-user-header" => {
-                    trust_user_header = Some(
+                    identity.header = Some(
                         args.next()
                             .ok_or(CliError::MissingValue("--trust-user-header"))?,
                     );
                 }
-                "--owner" => owner = Some(args.next().ok_or(CliError::MissingValue("--owner"))?),
+                "--owner" => {
+                    identity.owner = Some(args.next().ok_or(CliError::MissingValue("--owner"))?)
+                }
                 "--default-role" => {
-                    default_role = Some(
+                    identity.default_role = Some(
                         args.next()
                             .ok_or(CliError::MissingValue("--default-role"))?,
                     );
@@ -691,12 +710,14 @@ impl Cli {
         if annotate && !saw_serve {
             return Err(CliError::AnnotationUsage("--annotate requires --serve"));
         }
-        if trust_user_header.is_some() && !annotate && !saw_review && !help {
+        if identity.header.is_some() && !annotate && !saw_review && !help {
             return Err(CliError::AnnotationUsage(
                 "--trust-user-header requires --annotate or --review",
             ));
         }
-        if trust_user_header.is_none() && (owner.is_some() || default_role.is_some()) {
+        if identity.header.is_none()
+            && (identity.owner.is_some() || identity.default_role.is_some())
+        {
             return Err(CliError::AnnotationUsage(
                 "--owner and --default-role require --trust-user-header",
             ));
@@ -727,9 +748,7 @@ impl Cli {
             annotations,
             include_resolved,
             annotate,
-            trust_user_header,
-            owner,
-            default_role,
+            identity,
             recurse,
             open,
             daemon,

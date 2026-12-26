@@ -279,9 +279,8 @@ pub(super) fn handle(
         .as_ref()
         .map(|_| serve_identity::agent());
     match session {
-        // With identity on, `api_access` has already refused a verdict.
         Some(session) if route == "review" => {
-            review_endpoint(stream, exchange, session, body.as_deref(), None)
+            review_endpoint(stream, exchange, session, body.as_deref(), actor.as_ref())
         }
         _ => annotations_endpoint(
             stream,

@@ -5,7 +5,6 @@
 //! it. A request without the header is the owner only if it carries the
 //! cookie that the one-time owner link hands out.
 
-use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -13,19 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use hmac::{Hmac, Mac};
 use markview::annotations::{self, Actor, Role, OWNER_ID};
+use markview::IdentityOptions;
 use sha2::Sha256;
+
+use super::serve_annotations::{token_matches, INTERPRETED_HEADERS};
 
 /// Carries the owner link's key from `--daemon` to the process it starts.
 pub const LINK_KEY_ENV: &str = "MARKVIEW_OWNER_KEY";
 const NAME_CAP: usize = 64;
-
-/// What was asked for on the command line.
-#[derive(Clone, Debug, Default)]
-pub struct Options {
-    pub header: Option<String>,
-    pub owner: Option<String>,
-    pub default_role: Option<String>,
-}
 
 pub struct Identity {
     /// Lowercase, as request headers are compared.
@@ -63,10 +57,9 @@ fn invalid(message: String) -> io::Error {
 
 /// A header markview or HTTP itself gives a meaning to cannot name a user.
 fn reserved_header(name: &str) -> bool {
-    matches!(
-        name,
-        "host" | "cookie" | "authorization" | "if-none-match" | "transfer-encoding"
-    ) || name.starts_with("content-")
+    INTERPRETED_HEADERS.contains(&name)
+        || name == "cookie"
+        || name.starts_with("content-")
         || name.starts_with("x-markview-")
 }
 
@@ -136,7 +129,7 @@ fn load_hash_key() -> io::Result<Vec<u8>> {
 
 impl Identity {
     /// `None` unless a trusted header was named.
-    pub fn new(options: &Options) -> io::Result<Option<Self>> {
+    pub fn new(options: &IdentityOptions) -> io::Result<Option<Self>> {
         let Some(header) = options.header.as_deref() else {
             return Ok(None);
         };
@@ -189,6 +182,11 @@ impl Identity {
         &self.header
     }
 
+    /// What `--daemon` hands the child, so both print the same link.
+    pub fn link_key(&self) -> &str {
+        &self.link_key
+    }
+
     pub fn owner_link(&self, port: u16) -> String {
         format!("http://localhost:{port}/?owner={}", self.link_key)
     }
@@ -201,13 +199,14 @@ impl Identity {
     /// Spends the owner link: the `Set-Cookie` value the first time `key` is
     /// presented, and nothing after that.
     pub fn redeem(&self, key: &str, port: u16) -> Option<String> {
-        (key == self.link_key && !self.link_used.swap(true, Ordering::SeqCst)).then(|| {
-            format!(
-                "{}={}; HttpOnly; SameSite=Strict; Path=/",
-                Self::cookie_name(port),
-                self.cookie_secret
-            )
-        })
+        (token_matches(Some(key), &self.link_key) && !self.link_used.swap(true, Ordering::SeqCst))
+            .then(|| {
+                format!(
+                    "{}={}; HttpOnly; SameSite=Strict; Path=/",
+                    Self::cookie_name(port),
+                    self.cookie_secret
+                )
+            })
     }
 
     fn owner(&self) -> Actor {
@@ -225,12 +224,7 @@ impl Identity {
         let mut mac =
             Hmac::<Sha256>::new_from_slice(&self.hash_key).expect("HMAC takes a key of any length");
         mac.update(email.as_bytes());
-        let id = mac.finalize().into_bytes()[..12]
-            .iter()
-            .fold(String::new(), |mut id, byte| {
-                let _ = write!(id, "{byte:02x}");
-                id
-            });
+        let id = annotations::hex(&mac.finalize().into_bytes()[..12]);
         Actor {
             name: display_name(email),
             id,
@@ -252,10 +246,9 @@ impl Identity {
         let name = Self::cookie_name(port);
         let owns = cookies.is_some_and(|cookies| {
             cookies.split(';').any(|cookie| {
-                cookie
-                    .trim()
-                    .split_once('=')
-                    .is_some_and(|(key, value)| key == name && value == self.cookie_secret)
+                cookie.trim().split_once('=').is_some_and(|(key, value)| {
+                    key == name && token_matches(Some(value), &self.cookie_secret)
+                })
             })
         });
         if owns {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::SystemTime;
 
-use markview::annotations::{self, Error, Location, Review, Status, TextProjection};
+use markview::annotations::{self, Actor, Error, Location, Review, Status, TextProjection};
 
 use super::{ServeConfig, ServedDocument};
 
@@ -333,9 +333,14 @@ impl Session {
         &self,
         config: &ServeConfig,
         body: &[u8],
-        by: Option<&str>,
+        actor: Option<&Actor>,
         published: impl FnOnce() -> bool,
     ) -> Result<AcceptedReview, Error> {
+        if actor.is_some_and(|actor| !actor.can_approve()) {
+            return Err(Error::Forbidden(
+                "your role does not allow giving the verdict",
+            ));
+        }
         let mut accepted = self.accepted.lock().expect("review lock");
         if *accepted {
             return Err(FINISHED);
@@ -382,7 +387,11 @@ impl Session {
                 "Request changes requires at least one open comment.",
             ));
         }
-        let output = snapshot.output(changes, by, &std::env::current_dir()?);
+        let output = snapshot.output(
+            changes,
+            actor.map(|actor| actor.name.as_str()),
+            &std::env::current_dir()?,
+        );
         if snapshot.revision
             != collection_revision(
                 config,

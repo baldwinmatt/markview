@@ -71,12 +71,17 @@ impl From<io::Error> for Error {
 pub fn random_hex() -> io::Result<String> {
     let mut bytes = [0; 24];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes
-        .iter()
-        .fold(String::with_capacity(48), |mut result, byte| {
+    Ok(hex(&bytes))
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(
+        String::with_capacity(bytes.len() * 2),
+        |mut result, byte| {
             let _ = write!(result, "{byte:02x}");
             result
-        }))
+        },
+    )
 }
 
 /// Revisions are FNV-1a/64 digests, printed as 16 lowercase hex digits.
@@ -239,11 +244,10 @@ impl Review {
             let range = record.range.as_ref().map_or("null".to_owned(), |range| {
                 format!("[{},{}]", range.start, range.end)
             });
-            let _ = write!(output, "{{\"id\":\"a{}\",\"status\":\"{}\",\"body\":{},\"quote\":{},\"lines\":{lines},\"section\":{},\"attached\":{},\"range\":{range},\"client_id\":{}}}",
+            let _ = write!(output, "{{\"id\":\"a{}\",\"status\":\"{}\",\"body\":{},\"quote\":{},\"lines\":{lines},\"section\":{},\"attached\":{},\"range\":{range},\"client_id\":{}",
                 record.id, record.status.label(), json_string(&record.body), json_optional(record.quote.as_deref()), json_optional(record.section.as_deref()), record.attached, json_optional(record.client_id.as_deref()));
             if let Some(author) = &record.author {
-                output.pop();
-                let _ = write!(output, ",\"author\":{}}}", json_string(author));
+                let _ = write!(output, ",\"author\":{}", json_string(author));
             }
             if let Some(actor) = actor {
                 let author = record.author_id.as_deref();
@@ -251,15 +255,15 @@ impl Review {
                     Status::Open => Status::Resolved,
                     Status::Resolved => Status::Open,
                 };
-                output.pop();
                 let _ = write!(
                     output,
-                    ",\"can_edit\":{},\"can_delete\":{},\"can_set_status\":{}}}",
+                    ",\"can_edit\":{},\"can_delete\":{},\"can_set_status\":{}",
                     actor.can_edit(author),
                     actor.can_delete(author),
                     actor.can_set_status(author, toggled)
                 );
             }
+            output.push('}');
         }
         output.push_str("]}");
         output

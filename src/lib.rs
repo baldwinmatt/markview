@@ -515,6 +515,10 @@ pub struct Cli {
     pub annotations: bool,
     pub include_resolved: bool,
     pub annotate: bool,
+    /// The header an authenticating proxy names the reviewer in.
+    pub trust_user_header: Option<String>,
+    pub owner: Option<String>,
+    pub default_role: Option<String>,
     pub recurse: bool,
     pub open: bool,
     pub daemon: bool,
@@ -546,6 +550,9 @@ impl Cli {
         let mut annotations = false;
         let mut include_resolved = false;
         let mut annotate = false;
+        let mut trust_user_header = None;
+        let mut owner = None;
+        let mut default_role = None;
         let mut recurse = false;
         let mut open = false;
         let mut daemon = false;
@@ -561,6 +568,19 @@ impl Cli {
                 "--annotations" => annotations = true,
                 "--include-resolved" => include_resolved = true,
                 "--annotate" => annotate = true,
+                "--trust-user-header" => {
+                    trust_user_header = Some(
+                        args.next()
+                            .ok_or(CliError::MissingValue("--trust-user-header"))?,
+                    );
+                }
+                "--owner" => owner = Some(args.next().ok_or(CliError::MissingValue("--owner"))?),
+                "--default-role" => {
+                    default_role = Some(
+                        args.next()
+                            .ok_or(CliError::MissingValue("--default-role"))?,
+                    );
+                }
                 "--review" => saw_review = true,
                 "--gate" => gate = true,
                 "--no-open" => no_open = true,
@@ -671,6 +691,16 @@ impl Cli {
         if annotate && !saw_serve {
             return Err(CliError::AnnotationUsage("--annotate requires --serve"));
         }
+        if trust_user_header.is_some() && !annotate && !saw_review && !help {
+            return Err(CliError::AnnotationUsage(
+                "--trust-user-header requires --annotate or --review",
+            ));
+        }
+        if trust_user_header.is_none() && (owner.is_some() || default_role.is_some()) {
+            return Err(CliError::AnnotationUsage(
+                "--owner and --default-role require --trust-user-header",
+            ));
+        }
         if include_resolved && !annotations {
             return Err(CliError::AnnotationUsage(
                 "--include-resolved requires --annotations",
@@ -697,6 +727,9 @@ impl Cli {
             annotations,
             include_resolved,
             annotate,
+            trust_user_header,
+            owner,
+            default_role,
             recurse,
             open,
             daemon,
@@ -757,6 +790,14 @@ Review options:
       --annotations      List open comments for Markdown files or directories
       --include-resolved
                          Include resolved comments after open comments
+
+Reviewer identity (with --annotate or --review):
+      --trust-user-header <NAME>
+                         Tell reviewers apart by the email in this request header.
+                         Only behind a proxy that signs people in and overwrites it
+      --owner <EMAIL>    The reviewer who is you
+      --default-role <ROLE>
+                         viewer (default) or commenter
 
 Serve options:
       --annotate         Enable writing review comments from the browser. With

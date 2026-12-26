@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use markview::annotations::{self, Error, Request, FORM_CAP};
+use markview::annotations::{self, Actor, Error, Request, FORM_CAP};
 use markview::DestinationKind;
 
 use super::{
     broadcast_reload, decode_repeated, serve_api, serve_review, write_response_headers, Clients,
-    ReloadKind, ServeConfig, SharedConfig, WATCH_DEBOUNCE,
+    ReloadKind, ServeConfig, SharedConfig, VerdictBar, WATCH_DEBOUNCE,
 };
 
 const ENDPOINT: &str = "/_markview/annotations";
@@ -81,29 +81,52 @@ pub fn loopback_host(host: &str, port: u16) -> bool {
                 .eq_ignore_ascii_case("localhost"))
 }
 
-/// Finds the `Host` header of an ordinary request without the strict
-/// parser's rules: any line ending, any bytes. `None` means the request has
-/// no single well-formed Host within the cap and deadline, so the caller
-/// treats the client as untrusted and still serves the page.
-pub fn lenient_host(reader: &mut BufReader<TcpStream>, deadline: Instant) -> Option<String> {
+/// The headers that say who is asking for an ordinary page.
+#[derive(Debug, Default)]
+pub struct PageHeaders {
+    pub host: Option<String>,
+    /// The trusted user header, when the server names one.
+    pub user: Option<String>,
+    pub cookie: Option<String>,
+}
+
+/// Reads an ordinary request's headers without the strict parser's rules:
+/// any line ending, any bytes. A repeated `Host` or user header, or a request
+/// that does not end within the cap and deadline, yields nothing, so the
+/// caller treats the client as untrusted and still serves the page.
+pub fn lenient_headers(
+    reader: &mut BufReader<TcpStream>,
+    deadline: Instant,
+    user_header: Option<&str>,
+) -> Option<PageHeaders> {
     let mut budget = HOST_SCAN_CAP;
-    let mut host = None;
+    let mut headers = PageHeaders::default();
     loop {
         let line = bounded_bytes(reader, deadline, budget, true).ok()?;
         budget -= line.len();
         let line = line.strip_suffix(b"\n")?;
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         if line.is_empty() {
-            return host;
+            return Some(headers);
         }
-        if line.len() >= 5 && line[..5].eq_ignore_ascii_case(b"host:") {
-            let value = String::from_utf8_lossy(&line[5..]);
-            if host
-                .replace(value.trim_matches([' ', '\t']).to_owned())
-                .is_some()
-            {
-                return None;
+        let Some(colon) = line.iter().position(|byte| *byte == b':') else {
+            continue;
+        };
+        let (name, value) = line.split_at(colon);
+        let value = String::from_utf8_lossy(&value[1..]);
+        let value = value.trim_matches([' ', '\t']).to_owned();
+        let single = if name.eq_ignore_ascii_case(b"host") {
+            &mut headers.host
+        } else if user_header.is_some_and(|user| name.eq_ignore_ascii_case(user.as_bytes())) {
+            &mut headers.user
+        } else {
+            if name.eq_ignore_ascii_case(b"cookie") {
+                headers.cookie = Some(value);
             }
+            continue;
+        };
+        if single.replace(value).is_some() {
+            return None;
         }
     }
 }
@@ -196,6 +219,7 @@ impl HttpRequest {
         request_line: &str,
         reader: &mut BufReader<TcpStream>,
         deadline: Instant,
+        user_header: Option<&str>,
     ) -> io::Result<Self> {
         let mut budget = HEAD_CAP
             .checked_sub(request_line.len())
@@ -231,7 +255,7 @@ impl HttpRequest {
                 return Err(bad_request());
             }
             let key = key.to_ascii_lowercase();
-            if matches!(
+            if (matches!(
                 key.as_str(),
                 "host"
                     | "content-length"
@@ -240,9 +264,10 @@ impl HttpRequest {
                     | "x-markview-token"
                     | "authorization"
                     | "if-none-match"
-            ) && headers
-                .insert(key, value.trim_matches([' ', '\t']).to_owned())
-                .is_some()
+            ) || user_header.is_some_and(|user| key == user || key == "cookie"))
+                && headers
+                    .insert(key, value.trim_matches([' ', '\t']).to_owned())
+                    .is_some()
             {
                 return Err(bad_request());
             }
@@ -343,6 +368,7 @@ pub(super) fn read_served_source(
 fn status(error: &Error) -> &'static str {
     match error {
         Error::Invalid(_) => "400 Bad Request",
+        Error::Forbidden(_) => "403 Forbidden",
         Error::Conflict(_) | Error::Section(..) => "409 Conflict",
         Error::Io(_) => "500 Internal Server Error",
     }
@@ -352,8 +378,9 @@ fn mutate_review(
     config: &ServeConfig,
     location: &annotations::Location,
     operation: annotations::Operation,
+    actor: Option<&Actor>,
 ) -> Result<annotations::Review, Error> {
-    config.review_cache.mutate(location, operation)
+    config.review_cache.mutate_as(location, operation, actor)
 }
 
 pub(super) fn json_response(
@@ -495,9 +522,26 @@ pub fn handle(
     } else {
         None
     };
+    let actor = exchange.initial.session.identity.as_ref().map(|identity| {
+        identity.actor(
+            request.header(identity.header()),
+            request.header("cookie"),
+            exchange.initial.port,
+        )
+    });
     match review {
-        Some(session) => review_endpoint(stream, &exchange, session, body.as_deref()),
-        None => annotations_endpoint(stream, &exchange, body.as_deref(), &Writes::PAGE),
+        Some(session) => {
+            review_endpoint(stream, &exchange, session, body.as_deref(), actor.as_ref())
+        }
+        None => annotations_endpoint(
+            stream,
+            &exchange,
+            body.as_deref(),
+            &Writes {
+                actor,
+                ..Writes::PAGE
+            },
+        ),
     }
 }
 
@@ -507,6 +551,7 @@ pub(super) fn review_endpoint(
     exchange: &Exchange,
     session: &serve_review::Session,
     body: Option<&[u8]>,
+    actor: Option<&Actor>,
 ) -> io::Result<()> {
     let Exchange {
         shared,
@@ -522,15 +567,27 @@ pub(super) fn review_endpoint(
     let config = shared.read().expect("config lock").clone();
     let result = match (request.method.as_str(), body) {
         ("GET" | "HEAD", _) => session.summary(&config).map(|json| (json, None)),
+        ("POST", Some(_)) if actor.is_some_and(|actor| !actor.can_approve()) => {
+            return exchange.fail(
+                stream,
+                "403 Forbidden",
+                "your role does not allow giving the verdict",
+            )
+        }
         ("POST", Some(body)) => session
-            .finish(&config, body, || {
-                // `try_read`: this runs under the session lock, which a
-                // save takes while holding the config lock. A rescan
-                // that is publishing right now is a conflict too.
-                shared
-                    .try_read()
-                    .is_ok_and(|published| Arc::ptr_eq(&published, &config))
-            })
+            .finish(
+                &config,
+                body,
+                actor.map(|actor| actor.name.as_str()),
+                || {
+                    // `try_read`: this runs under the session lock, which a
+                    // save takes while holding the config lock. A rescan
+                    // that is publishing right now is a conflict too.
+                    shared
+                        .try_read()
+                        .is_ok_and(|published| Arc::ptr_eq(&published, &config))
+                },
+            )
             .map(|result| ("{\"finished\":true}".to_owned(), Some(result))),
         _ => return exchange.fail(stream, "405 Method Not Allowed", "method not allowed"),
     };
@@ -556,7 +613,9 @@ pub(super) struct Writes {
     /// now rather than as the request found it.
     pub live_config: bool,
     /// How the resulting review is written.
-    pub render: fn(&annotations::Review) -> String,
+    pub render: fn(&annotations::Review, Option<&Actor>) -> String,
+    /// Who is asking, when reviewer identity is on.
+    pub actor: Option<Actor>,
 }
 
 impl Writes {
@@ -564,7 +623,8 @@ impl Writes {
     const PAGE: Self = Self {
         revision: annotations::RevisionPolicy::Optional,
         live_config: false,
-        render: annotations::Review::json,
+        render: annotations::Review::json_for,
+        actor: None,
     };
 }
 
@@ -621,7 +681,8 @@ pub(super) fn annotations_endpoint(
                 let Some(location) = document(config, &route) else {
                     return Ok(None);
                 };
-                let result = mutate_review(config, &location, form.operation)?;
+                let result =
+                    mutate_review(config, &location, form.operation, writes.actor.as_ref())?;
                 if session.is_some() {
                     if let Some(route) = config.document_route_for_path(&location.document) {
                         broadcast_reload(clients, ReloadKind::Annotations(route.to_owned()));
@@ -638,7 +699,8 @@ pub(super) fn annotations_endpoint(
     };
     match result {
         Ok(Some(review)) => {
-            json_response(stream, "200 OK", &(writes.render)(&review), exchange.head())
+            let body = (writes.render)(&review, writes.actor.as_ref());
+            json_response(stream, "200 OK", &body, exchange.head())
         }
         Ok(None) => exchange.fail(
             stream,
@@ -703,6 +765,7 @@ pub(super) fn respond_error(
     let message = error.to_string();
     match error {
         Error::Invalid(_) => exchange.fail(stream, "400 Bad Request", &message),
+        Error::Forbidden(_) => exchange.fail(stream, "403 Forbidden", &message),
         Error::Conflict(_) if serve_review::is_finished(&error) => json_response(
             stream,
             "409 Conflict",
@@ -790,8 +853,14 @@ pub fn hooks(
     token: Option<&str>,
     port: u16,
     nonce_attr: &str,
-    blocking: bool,
+    bar: VerdictBar,
 ) -> String {
+    let blocking = bar != VerdictBar::Absent;
+    let decide = if bar == VerdictBar::Watch {
+        ", false"
+    } else {
+        ""
+    };
     let verdict = if blocking {
         format!(
             r#"<script{nonce_attr} src="{}"></script>"#,
@@ -807,7 +876,7 @@ pub fn hooks(
 <script{nonce_attr}>(() => {{
   const route = {};
   const token = {};
-  markviewServeReview(route, token, {port}, {blocking});
+  markviewServeReview(route, token, {port}, {blocking}{decide});
 }})();</script>",
         asset_url("/_markview/review.css"),
         asset_url("/_markview/review.js"),
@@ -1059,7 +1128,7 @@ mod tests {
         let config = ServeConfig::from_inputs(vec![path], 7878, false).unwrap();
         let location = document(&config, "/").unwrap();
         let form = Request::parse(b"op=add&body=First").unwrap();
-        let added = mutate_review(&config, &location, form.operation).unwrap();
+        let added = mutate_review(&config, &location, form.operation, None).unwrap();
         // Every page load and every `annotations` event asks again.
         for _ in 0..5 {
             let page = page_review(&config, config.default_document().unwrap());
@@ -1393,7 +1462,7 @@ mod tests {
             Some(super::super::ReviewHooks {
                 nonce: Some(&nonce),
                 token: config.session.review_token.as_deref(),
-                blocking_review: true,
+                verdict: super::super::VerdictBar::Decide,
             }),
         )
         .unwrap();

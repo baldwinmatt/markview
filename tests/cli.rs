@@ -4941,3 +4941,186 @@ fn the_api_token_never_appears_in_a_page_a_response_or_the_log() {
     }
     assert!(!server.stderr_so_far().contains(&token));
 }
+
+const OWNER_KEY: &str = "0123456789abcdef0123456789abcdef";
+
+/// `--review` behind a proxy that names reviewers in `X-Tunnel-User`.
+fn start_identity_review(dir: &std::path::Path, extra: &[&str], token: &str) -> ServeProcess {
+    let mut options = vec![
+        "--trust-user-header",
+        "X-Tunnel-User",
+        "--owner",
+        "boss@example.test",
+    ];
+    options.extend_from_slice(extra);
+    let config = dir.join("config");
+    start_review_with_env(
+        dir,
+        "doc.md",
+        &options,
+        &[
+            ("XDG_CONFIG_HOME", config.to_str().unwrap()),
+            ("MARKVIEW_OWNER_KEY", OWNER_KEY),
+            ("MARKVIEW_API_TOKEN", token),
+        ],
+    )
+}
+
+/// A page request's headers for a reviewer arriving through the proxy.
+fn as_user(email: &str) -> String {
+    format!("X-Tunnel-User: {email}")
+}
+
+fn get_as(port: u16, path: &str, header: &str) -> String {
+    raw_http(
+        port,
+        &format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n\r\n"),
+    )
+}
+
+fn post_as(port: u16, path: &str, token: &str, header: &str, form: &str) -> String {
+    let headers = format!("X-Markview-Token: {token}\r\n{header}");
+    post_form(port, path, &headers, form)
+}
+
+#[test]
+fn reviewers_are_limited_by_role_and_their_comments_carry_their_name() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("doc.md"), "# Doc\n\nalpha\n").unwrap();
+    let token = "0123456789abcdef".repeat(4);
+    let server = start_identity_review(dir.path(), &["--default-role", "commenter"], &token);
+    let port = server.port;
+    let sam = as_user("sam@example.test");
+    let kim = as_user("kim@example.test");
+    let boss = as_user("boss@example.test");
+
+    let page_token = review_token(&get_as(port, "/", &sam));
+    assert!(
+        !get_as(port, "/", "X-Other: 1").contains("const token = \""),
+        "a request with no identity is read-only"
+    );
+    // Both watch for the verdict; only the owner is offered it.
+    assert!(get_as(port, "/", &sam).contains(", true, false);"));
+    assert!(get_as(port, "/", &boss).contains(", true);"));
+
+    let added = post_as(
+        port,
+        "/_markview/annotations",
+        &page_token,
+        &sam,
+        "op=add&doc=%2F&body=Mine",
+    );
+    assert!(added.starts_with("HTTP/1.1 200"), "{added}");
+    assert!(added.contains("\"author\":\"sam\""), "{added}");
+    assert!(added.contains("\"can_edit\":true"), "{added}");
+    let store = std::fs::read_to_string(dir.path().join(".markview/annotations/doc.md")).unwrap();
+    assert!(store.contains("author=\"sam\""), "{store}");
+    assert!(!store.contains("example.test"), "{store}");
+
+    let revision = json_field(&added, "store_revision");
+    let change = |header: &str, op: &str| {
+        post_as(
+            port,
+            "/_markview/annotations",
+            &page_token,
+            header,
+            &format!("{op}&doc=%2F&id=a1&store_revision={revision}"),
+        )
+    };
+    for op in [
+        "op=edit&body=Rewritten",
+        "op=delete",
+        "op=status&status=resolved",
+    ] {
+        let refused = change(&kim, op);
+        assert!(refused.starts_with("HTTP/1.1 403"), "{op}: {refused}");
+    }
+    let refused = change(&boss, "op=edit&body=Rewritten");
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    // Holding the page token is not enough without an identity.
+    let anonymous = change("X-Other: 1", "op=delete");
+    assert!(anonymous.starts_with("HTTP/1.1 403"), "{anonymous}");
+
+    // The agent may resolve a reviewer's comment but not delete it.
+    let bearer = format!("Authorization: Bearer {token}");
+    let api = |op: &str| {
+        post_form(
+            port,
+            "/_markview/api/v1/annotations",
+            &bearer,
+            &format!("{op}&doc=%2F&id=a1&store_revision={revision}"),
+        )
+    };
+    let refused = api("op=delete");
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    let catalog = http_get_local(port, "/_markview/api/v1/documents");
+    assert!(catalog.contains("\"can_finish\":false"), "{catalog}");
+    let verdict = post_form(port, "/_markview/api/v1/review", &bearer, "op=finish");
+    assert!(verdict.starts_with("HTTP/1.1 403"), "{verdict}");
+    let resolved = api("op=status&status=resolved");
+    assert!(resolved.starts_with("HTTP/1.1 200"), "{resolved}");
+
+    let refused = post_as(port, "/_markview/review", &page_token, &sam, "op=finish");
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+}
+
+#[test]
+fn the_owner_link_grants_the_verdict_once_and_the_verdict_is_signed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("doc.md"), "# Doc\n\nalpha\n").unwrap();
+    let mut server = start_identity_review(dir.path(), &[], "");
+    let port = server.port;
+
+    // Viewer is the default, so a reviewer gets no write token.
+    assert!(!get_as(port, "/", &as_user("sam@example.test")).contains("const token = \""));
+
+    let link = format!("/?owner={OWNER_KEY}");
+    // A proxied request cannot spend the link.
+    let proxied = get_as(port, &link, &as_user("sam@example.test"));
+    assert!(proxied.starts_with("HTTP/1.1 200"), "{proxied}");
+    let redeemed = http_get_local(port, &link);
+    assert!(redeemed.starts_with("HTTP/1.1 303"), "{redeemed}");
+    assert!(redeemed.contains("HttpOnly; SameSite=Strict"), "{redeemed}");
+    assert!(http_get_local(port, &link).starts_with("HTTP/1.1 200"));
+    let cookie = redeemed
+        .lines()
+        .find_map(|line| line.strip_prefix("Set-Cookie: "))
+        .and_then(|cookie| cookie.split(';').next())
+        .map(|cookie| format!("Cookie: {cookie}"))
+        .expect("owner cookie");
+
+    let page = get_as(port, "/", &cookie);
+    let page_token = review_token(&page);
+    let document = http_get_local(port, "/_markview/api/v1/document?doc=%2F");
+    let summary = get_as(port, "/_markview/review", &cookie);
+    let verdict = post_as(
+        port,
+        "/_markview/review",
+        &page_token,
+        &cookie,
+        &format!(
+            "op=finish&verdict=approved&doc=%2F&source_revision={}&review_revision={}",
+            json_field(&document, "source_revision"),
+            json_field(&summary, "review_revision"),
+        ),
+    );
+    assert!(verdict.starts_with("HTTP/1.1 200"), "{verdict}");
+    let (status, output) = wait_for_exit(&mut server);
+    assert!(status.success());
+    assert!(output.starts_with("Review: approved by boss ("), "{output}");
+}
+
+#[test]
+fn identity_flags_need_a_trusted_header() {
+    for args in [
+        &["--serve", "--trust-user-header", "X-User", "doc.md"][..],
+        &["--serve", "--annotate", "--owner", "a@b", "doc.md"],
+    ] {
+        Command::cargo_bin("markview")
+            .unwrap()
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("require"));
+    }
+}

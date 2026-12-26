@@ -592,7 +592,7 @@ function createMarkviewReview(root, mount, submit, {
         return node;
       };
       const line = entry.lines ? (entry.lines[0] === entry.lines[1] ? 'Line ' + entry.lines[0] : 'Lines ' + entry.lines.join('–')) : 'Document';
-      const label = [entry.id, line, entry.section, !entry.attached && 'Detached', entry.status === 'resolved' && 'Resolved'].filter(Boolean);
+      const label = [entry.id, line, entry.section, !entry.attached && 'Detached', entry.status === 'resolved' && 'Resolved', entry.author && 'by ' + entry.author].filter(Boolean);
       card.append(element('div', 'markview-review-label', label.join(' · ')));
       if (entry.quote) card.append(element('blockquote', '', entry.quote));
       card.append(element('p', 'markview-review-body', entry.body));
@@ -620,20 +620,32 @@ function createMarkviewReview(root, mount, submit, {
         const fields = {id: entry.id, store_revision: review.store_revision};
         const nextStatus = entry.status === 'open' ? 'resolved' : 'open';
         const statusLabel = entry.status === 'open' ? 'Resolve' : 'Reopen';
-        const editDraft = () => startDraft({op: 'edit', ...fields, body: entry.body, original: entry.body}, {id: entry.id, label: 'Edit'});
-        const changeStatus = () => send({op: 'status', ...fields, status: nextStatus});
+        // A server that tells reviewers apart says what this one may do.
+        const editDraft = entry.can_edit === false ? null :
+          () => startDraft({op: 'edit', ...fields, body: entry.body, original: entry.body}, {id: entry.id, label: 'Edit'});
+        const changeStatus = entry.can_set_status === false ? null :
+          () => send({op: 'status', ...fields, status: nextStatus});
         cardActionsByElement.set(card, {editDraft, changeStatus});
-        controls.Edit = cardButton('Edit', about, editDraft);
-        controls.Edit.title = 'Edit (E)';
-        controls[statusLabel] = cardButton(statusLabel, about, changeStatus);
-        controls[statusLabel].title = statusLabel + ' (R)';
-        controls.Delete = cardButton('Delete', about, () => {
-          deleting = entry.id;
-          focusNext = {id: entry.id, label: 'Confirm'};
-          render();
-        });
-        cardActions.append(controls.Edit, controls[statusLabel], controls.Delete);
-        card.append(cardActions);
+        if (editDraft) {
+          controls.Edit = cardButton('Edit', about, editDraft);
+          controls.Edit.title = 'Edit (E)';
+        }
+        if (changeStatus) {
+          controls[statusLabel] = cardButton(statusLabel, about, changeStatus);
+          controls[statusLabel].title = statusLabel + ' (R)';
+        }
+        if (entry.can_delete !== false) {
+          controls.Delete = cardButton('Delete', about, () => {
+            deleting = entry.id;
+            focusNext = {id: entry.id, label: 'Confirm'};
+            render();
+          });
+        }
+        const offered = Object.values(controls);
+        if (offered.length) {
+          cardActions.append(...offered);
+          card.append(cardActions);
+        }
       }
       cards.append(card);
       if (focusNext?.id === entry.id && controls[focusNext.label]) controls[focusNext.label].focus();
@@ -699,8 +711,9 @@ function createMarkviewReview(root, mount, submit, {
       const actions = cardActionsByElement.get(focused);
       if (!actions) return;
       if (event.key === 'e') {
-        if (!actions.editDraft()) return;
-      } else actions.changeStatus();
+        if (!actions.editDraft?.()) return;
+      } else if (actions.changeStatus) actions.changeStatus();
+      else return;
     } else return;
     event.preventDefault();
   });
@@ -803,7 +816,7 @@ function createMarkviewReview(root, mount, submit, {
 
 // Transport for `markview --serve`: reads the annotations of one served route
 // and posts changes with the page's write token (null on a read-only page).
-function markviewServeReview(route, token, port, blockingReview) {
+function markviewServeReview(route, token, port, blockingReview, mayDecide = true) {
   const endpoint = '/_markview/annotations';
   const root = document.querySelector('main');
   const review = createMarkviewReview(root, document.querySelector('[data-markview-comments]') || document.body, async (form) => {
@@ -838,7 +851,7 @@ function markviewServeReview(route, token, port, blockingReview) {
         : text.then(value => navigator.clipboard.writeText(value));
     }
   });
-  const verdict = blockingReview ? createMarkviewVerdict(root, review, token) : null;
+  const verdict = blockingReview ? createMarkviewVerdict(root, review, token, mayDecide) : null;
   window.markviewVerdict = verdict;
   let requested = 0;
   window.markviewReviewRefresh = async () => {

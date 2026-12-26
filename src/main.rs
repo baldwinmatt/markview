@@ -1,5 +1,6 @@
 mod serve_annotations;
 mod serve_api;
+mod serve_identity;
 mod serve_mermaid;
 mod serve_review;
 
@@ -17,7 +18,7 @@ use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use markview::annotations;
+use markview::annotations::{self, Actor};
 use markview::{
     help, percent_decode, render, repair_utf8_mojibake, Cli, FrontendRenderer, HtmlRenderer,
     MarkdownDocument, OutputFormat, ALERT_DARK_VARIABLES, ALERT_LIGHT_VARIABLES,
@@ -56,6 +57,12 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
         return list_annotations(&cli.inputs, cli.include_resolved);
     }
 
+    let identity = serve_identity::Options {
+        header: cli.trust_user_header.clone(),
+        owner: cli.owner.clone(),
+        default_role: cli.default_role.clone(),
+    };
+
     if let Some(port) = cli.review {
         let (session, result) = serve_review::Session::new();
         let result = serve_markdown(
@@ -64,6 +71,7 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
             cli.recurse,
             !cli.no_open,
             true,
+            &identity,
             Some((session, result)),
         )?
         .expect("review session returns a verdict");
@@ -81,9 +89,17 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
         }
         let inputs = cli.inputs.iter().map(PathBuf::from).collect::<Vec<_>>();
         if cli.daemon {
-            serve_markdown_daemon(inputs, port, cli.recurse, cli.open, cli.annotate)?;
+            serve_markdown_daemon(inputs, port, cli.recurse, cli.open, cli.annotate, &identity)?;
         } else {
-            serve_markdown(inputs, port, cli.recurse, cli.open, cli.annotate, None)?;
+            serve_markdown(
+                inputs,
+                port,
+                cli.recurse,
+                cli.open,
+                cli.annotate,
+                &identity,
+                None,
+            )?;
         }
         return Ok((String::new(), ExitCode::SUCCESS));
     }
@@ -252,6 +268,8 @@ struct ServeSession {
     review_token: Option<String>,
     /// The independently configured credential for versioned API writes.
     api_token: Option<String>,
+    /// Set by `--trust-user-header`: reviewers are told apart and limited.
+    identity: Option<Arc<serve_identity::Identity>>,
     /// Whether this is `--review`, which watches every document's store.
     blocking_review: bool,
     /// Which scan published this config. Later scans have higher numbers.
@@ -282,7 +300,9 @@ impl ServeSession {
     fn api_access(&self) -> Option<ApiAccess<'_>> {
         self.api_token.as_deref().map(|token| ApiAccess {
             token,
-            finish: self.blocking_review,
+            // An agent is never a reviewer, so once reviewers are told
+            // apart it cannot give their verdict.
+            finish: self.blocking_review && self.identity.is_none(),
         })
     }
 }
@@ -396,6 +416,7 @@ fn serve_markdown(
     recurse: bool,
     open: bool,
     annotate: bool,
+    identity: &serve_identity::Options,
     review: Option<(
         Arc<serve_review::Session>,
         mpsc::Receiver<io::Result<serve_review::AcceptedReview>>,
@@ -407,6 +428,8 @@ fn serve_markdown(
     if annotate {
         config.session.api_token = serve_api::configured_token()?;
     }
+    config.session.identity = serve_identity::Identity::new(identity)?.map(Arc::new);
+    let identity = config.session.identity.clone();
     let api_writes = config.session.api_token.is_some();
     // Said once, at startup: a rescan builds a fresh config but stays quiet.
     for directory in &config.reserved {
@@ -450,6 +473,10 @@ fn serve_markdown(
         println!("Serving on http://localhost:{bound_port} — press Ctrl+C to stop");
         io::stdout().flush()?;
     }
+    let owner_link = identity.map(|identity| identity.owner_link(bound_port));
+    if let Some(link) = &owner_link {
+        eprintln!("markview: owner link (works once): {link}");
+    }
     if api_writes {
         eprintln!("markview: API writes enabled ({})", serve_api::TOKEN_ENV);
     } else if !annotate && serve_api::token_variable_set() {
@@ -460,7 +487,7 @@ fn serve_markdown(
     }
 
     if open {
-        let url = serve_open_url(address.port());
+        let url = owner_link.unwrap_or_else(|| serve_open_url(address.port()));
         if review.is_some() {
             thread::spawn(move || open_browser(&url));
         } else {
@@ -606,7 +633,10 @@ fn serve_markdown_daemon(
     recurse: bool,
     open: bool,
     annotate: bool,
+    identity: &serve_identity::Options,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Refused here rather than in the child, whose error only reaches its log.
+    serve_identity::Identity::new(identity)?;
     let probe = bind_serve_listener(port)?;
     // Port 0 asks the OS for any free port; the child needs the concrete one.
     let port = probe.local_addr()?.port();
@@ -621,6 +651,23 @@ fn serve_markdown_daemon(
     command.arg("--serve");
     if annotate {
         command.arg("--annotate");
+    }
+    let owner_key = identity
+        .header
+        .is_some()
+        .then(annotations::random_hex)
+        .transpose()?;
+    for (flag, value) in [
+        ("--trust-user-header", &identity.header),
+        ("--owner", &identity.owner),
+        ("--default-role", &identity.default_role),
+    ] {
+        if let Some(value) = value {
+            command.args([flag, value]);
+        }
+    }
+    if let Some(key) = &owner_key {
+        command.env(serve_identity::LINK_KEY_ENV, key);
     }
     for input in &inputs {
         command.arg(input);
@@ -655,6 +702,9 @@ fn serve_markdown_daemon(
         child.id(),
         log_path.display()
     );
+    if let Some(key) = owner_key {
+        println!("markview: owner link (works once): http://localhost:{port}/?owner={key}");
+    }
     io::stdout().flush()?;
 
     Ok(())
@@ -1647,19 +1697,26 @@ fn handle_connection(
         return result;
     }
     if serve_annotations::reserved(request_path) {
-        let result =
-            match serve_annotations::HttpRequest::parse(&request_line, &mut reader, deadline) {
-                Ok(request) => serve_annotations::handle(
-                    &mut stream,
-                    &mut reader,
-                    shared,
-                    &request,
-                    deadline,
-                    session.as_deref(),
-                    &clients,
-                ),
-                Err(_) => serve_annotations::malformed(&mut stream),
-            };
+        // A statement of its own, so the lock is not held while handling.
+        let identity = shared.read().expect("config lock").session.identity.clone();
+        let user_header = identity.as_deref().map(serve_identity::Identity::header);
+        let result = match serve_annotations::HttpRequest::parse(
+            &request_line,
+            &mut reader,
+            deadline,
+            user_header,
+        ) {
+            Ok(request) => serve_annotations::handle(
+                &mut stream,
+                &mut reader,
+                shared,
+                &request,
+                deadline,
+                session.as_deref(),
+                &clients,
+            ),
+            Err(_) => serve_annotations::malformed(&mut stream),
+        };
         // A refused POST is answered before its body is read. Without the
         // drain, a body larger than the socket buffer resets the connection
         // and the page reports "Failed to fetch" instead of the error.
@@ -1683,14 +1740,13 @@ fn handle_connection(
             Err(error) => Err(error),
         };
     }
-    // The write token goes only into pages requested by a loopback name.
-    // Reached through any other Host the page is read-only, so a page that
-    // rebinds its own name to this server finds no token to harvest.
-    let token = |reader: &mut BufReader<TcpStream>| {
-        config.session.review_token.as_deref().filter(|_| {
-            serve_annotations::lenient_host(reader, deadline)
-                .is_some_and(|host| serve_annotations::loopback_host(&host, config.port))
-        })
+    let page = Page {
+        config,
+        stores,
+        head_only,
+        blocking_review: session.is_some(),
+        request_path,
+        deadline,
     };
     let result = if !matches!(method, "GET" | "HEAD") {
         write_response(
@@ -1703,18 +1759,7 @@ fn handle_connection(
     } else {
         match route {
             "/" => match config.default_document() {
-                Some(document) => {
-                    let token = token(&mut reader);
-                    serve_document(
-                        &mut stream,
-                        config,
-                        stores,
-                        document,
-                        head_only,
-                        token,
-                        session.is_some(),
-                    )
-                }
+                Some(document) => page.serve(&mut stream, &mut reader, document),
                 None => write_404(&mut stream, head_only),
             },
             "/events" => {
@@ -1723,16 +1768,7 @@ fn handle_connection(
             "/favicon.ico" => serve_favicon(&mut stream, config, head_only),
             _ => {
                 if let Some(document) = config.document_by_route(route) {
-                    let token = token(&mut reader);
-                    serve_document(
-                        &mut stream,
-                        config,
-                        stores,
-                        document,
-                        head_only,
-                        token,
-                        session.is_some(),
-                    )
+                    page.serve(&mut stream, &mut reader, document)
                 } else if let Some(asset) = config.asset_by_route(route) {
                     serve_asset(&mut stream, config, &asset, head_only)
                 } else {
@@ -1743,6 +1779,88 @@ fn handle_connection(
     };
     drain_request(&stream, &mut reader);
     result
+}
+
+/// A request for a document's page.
+struct Page<'a> {
+    config: &'a ServeConfig,
+    stores: &'a serve_annotations::Stores,
+    head_only: bool,
+    /// Whether the server is waiting for a verdict.
+    blocking_review: bool,
+    request_path: &'a str,
+    deadline: std::time::Instant,
+}
+
+impl Page<'_> {
+    /// Serves `document` with as much of the review controls as whoever is
+    /// asking may use, or redeems the owner link.
+    fn serve(
+        &self,
+        stream: &mut TcpStream,
+        reader: &mut BufReader<TcpStream>,
+        document: &ServedDocument,
+    ) -> io::Result<()> {
+        let session = &self.config.session;
+        let port = self.config.port;
+        let identity = session.identity.as_deref();
+        let headers = if session.review_token.is_some() {
+            serve_annotations::lenient_headers(
+                reader,
+                self.deadline,
+                identity.map(serve_identity::Identity::header),
+            )
+            .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        // The write token goes only into pages requested by a loopback name.
+        // Reached through any other Host the page is read-only, so a page that
+        // rebinds its own name to this server finds no token to harvest.
+        let loopback = headers
+            .host
+            .as_deref()
+            .is_some_and(|host| serve_annotations::loopback_host(host, port));
+        let owner_key = self.request_path.split_once("?owner=").map(|(_, key)| key);
+        if let (Some(identity), Some(key)) = (identity, owner_key) {
+            if loopback && headers.user.is_none() && !self.head_only {
+                if let Some(cookie) = identity.redeem(key, port) {
+                    // Drop the key from the address bar and history.
+                    return write_response_headers(
+                        stream,
+                        "303 See Other",
+                        "text/plain; charset=utf-8",
+                        b"",
+                        false,
+                        &format!(
+                            "Location: {}\r\nSet-Cookie: {cookie}\r\nCache-Control: no-store\r\n",
+                            document.route_path
+                        ),
+                    );
+                }
+            }
+        }
+        let actor = identity.map(|identity| {
+            identity.actor(headers.user.as_deref(), headers.cookie.as_deref(), port)
+        });
+        let token = session
+            .review_token
+            .as_deref()
+            .filter(|_| loopback && actor.as_ref().is_none_or(Actor::can_comment));
+        serve_document(
+            stream,
+            self.config,
+            self.stores,
+            document,
+            self.head_only,
+            token,
+            match (self.blocking_review, &actor) {
+                (false, _) => VerdictBar::Absent,
+                (true, Some(actor)) if !actor.can_approve() => VerdictBar::Watch,
+                (true, _) => VerdictBar::Decide,
+            },
+        )
+    }
 }
 
 /// How much unread request the server discards after answering, and for how
@@ -1810,7 +1928,7 @@ fn serve_document(
     document: &ServedDocument,
     head_only: bool,
     token: Option<&str>,
-    review: bool,
+    verdict: VerdictBar,
 ) -> io::Result<()> {
     let nonce = config
         .session
@@ -1827,7 +1945,8 @@ fn serve_document(
     .then_some(ReviewHooks {
         nonce: nonce.as_deref(),
         token,
-        blocking_review: review && token.is_some(),
+        // Nothing to watch for without the means to comment or decide.
+        verdict: token.map_or(VerdictBar::Absent, |_| verdict),
     });
     stores.served(&document.source_path, review.is_some());
     match render_file(config, document, review) {
@@ -1955,7 +2074,16 @@ fn serve_events(
 struct ReviewHooks<'a> {
     nonce: Option<&'a str>,
     token: Option<&'a str>,
-    blocking_review: bool,
+    verdict: VerdictBar,
+}
+
+/// The verdict bar a page of a blocking review carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VerdictBar {
+    Absent,
+    /// Shows when the review ends, without offering a verdict.
+    Watch,
+    Decide,
 }
 
 fn render_file(
@@ -2265,7 +2393,7 @@ fn inject_serve_shell(
         "<script{nonce_attr}>try{{var t=localStorage.getItem('markview-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}}catch(e){{}}</script>"
     );
     let html = html.replacen("</head>", &format!("{theme_script}\n</head>"), 1);
-    let blocking = review.is_some_and(|(_, hooks)| hooks.blocking_review);
+    let blocking = review.is_some_and(|(_, hooks)| hooks.verdict != VerdictBar::Absent);
     let verdict_slot = if blocking {
         r#"<div data-markview-verdict></div>"#
     } else {
@@ -2329,7 +2457,7 @@ fn inject_serve_shell(
                 hooks.token,
                 config.port,
                 &nonce_attr,
-                hooks.blocking_review,
+                hooks.verdict,
             ),
         )
     } else {
@@ -2747,6 +2875,7 @@ mod serve_nav_tests {
             ServeSession {
                 review_token: Some("session".to_owned()),
                 api_token: Some("api".to_owned()),
+                identity: None,
                 blocking_review: true,
                 rescan_id: 7,
             }

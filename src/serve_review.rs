@@ -333,6 +333,7 @@ impl Session {
         &self,
         config: &ServeConfig,
         body: &[u8],
+        by: Option<&str>,
         published: impl FnOnce() -> bool,
     ) -> Result<AcceptedReview, Error> {
         let mut accepted = self.accepted.lock().expect("review lock");
@@ -381,7 +382,7 @@ impl Session {
                 "Request changes requires at least one open comment.",
             ));
         }
-        let output = snapshot.output(changes, &std::env::current_dir()?);
+        let output = snapshot.output(changes, by, &std::env::current_dir()?);
         if snapshot.revision
             != collection_revision(
                 config,
@@ -467,7 +468,7 @@ impl Snapshot {
             })
     }
 
-    fn output(&self, changes: bool, cwd: &Path) -> String {
+    fn output(&self, changes: bool, by: Option<&str>, cwd: &Path) -> String {
         let (comments, documents) = self.counts();
         let verdict = if changes {
             "changes requested"
@@ -480,8 +481,10 @@ impl Snapshot {
         } else {
             "documents"
         };
-        let mut output =
-            format!("Review: {verdict} ({comments} open {comment} in {documents} {document})\n\n");
+        let by = by.map_or_else(String::new, |name| format!(" by {name}"));
+        let mut output = format!(
+            "Review: {verdict}{by} ({comments} open {comment} in {documents} {document})\n\n"
+        );
         let mut has_records = false;
         for doc in &self.documents {
             if doc.review.annotations.is_empty() {
@@ -670,7 +673,7 @@ mod tests {
             "No open annotations for first.md.\n\n1 resolved annotation not shown.\n\n",
         );
         assert_eq!(
-            snapshot.output(false, &root),
+            snapshot.output(false, None, &root),
             format!("Review: approved (0 open comments in 0 documents)\n\n{resolved}")
         );
         let snapshot = Snapshot::capture(&fixture.config(true)).unwrap();
@@ -680,7 +683,7 @@ mod tests {
             "## a1 · document\n\nNested\n\n",
         );
         assert_eq!(
-            snapshot.output(true, &root),
+            snapshot.output(true, None, &root),
             format!(
                 "Review: changes requested (1 open comment in 1 document)\n\n{resolved}{nested}"
             )
@@ -692,12 +695,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            Snapshot::capture(&explicit).unwrap().output(false, &root),
+            Snapshot::capture(&explicit)
+                .unwrap()
+                .output(false, None, &root),
             format!("Review: approved (1 open comment in 1 document)\n\n{nested}{resolved}")
         );
         let single = ServeConfig::from_inputs(vec![fixture.first.clone()], 0, false).unwrap();
         assert_eq!(
-            Snapshot::capture(&single).unwrap().output(false, &root),
+            Snapshot::capture(&single)
+                .unwrap()
+                .output(false, None, &root),
             format!("Review: approved (0 open comments in 0 documents)\n\n{resolved}")
         );
     }
@@ -839,37 +846,38 @@ mod tests {
         let (session, _) = Session::new();
         let changes = Fixture::finish_form(&config, "changes");
         assert!(matches!(
-            session.finish(&config, changes.as_bytes(), || true),
+            session.finish(&config, changes.as_bytes(), None, || true),
             Err(Error::Invalid(_))
         ));
 
         let old = Fixture::finish_form(&config, "approved");
         // A rescan published a new collection while this one was captured.
         assert!(matches!(
-            session.finish(&config, old.as_bytes(), || false),
+            session.finish(&config, old.as_bytes(), None, || false),
             Err(Error::Conflict(_))
         ));
         assert!(matches!(
-            session.finish(&fixture.config(true), old.as_bytes(), || true),
+            session.finish(&fixture.config(true), old.as_bytes(), None, || true),
             Err(Error::Conflict(_))
         ));
         assert!(matches!(
             session.finish(
                 &config,
                 old.replace("doc=/first.md", "doc=/outside.md").as_bytes(),
+                None,
                 || true
             ),
             Err(Error::Conflict(_))
         ));
         Fixture::write_store(&fixture.first, "## a1 [open] document\n\nNew comment\n");
         assert!(matches!(
-            session.finish(&config, old.as_bytes(), || true),
+            session.finish(&config, old.as_bytes(), None, || true),
             Err(Error::Conflict(_))
         ));
         let old = Fixture::finish_form(&config, "approved");
         fs::write(&fixture.first, "# Edited\n").unwrap();
         assert!(matches!(
-            session.finish(&config, old.as_bytes(), || true),
+            session.finish(&config, old.as_bytes(), None, || true),
             Err(Error::Conflict(_))
         ));
         fs::write(&fixture.first, [0xff]).unwrap();
@@ -905,7 +913,8 @@ mod tests {
                     .unwrap();
             });
             entered.recv().unwrap();
-            let pending_finish = scope.spawn(|| session.finish(&config, old.as_bytes(), || true));
+            let pending_finish =
+                scope.spawn(|| session.finish(&config, old.as_bytes(), None, || true));
             release.send(()).unwrap();
             assert!(matches!(
                 pending_finish.join().unwrap(),
@@ -914,9 +923,9 @@ mod tests {
         });
         let form = Fixture::finish_form(&config, "changes").replace("doc=/first.md", "doc=/");
         let result = std::thread::scope(|scope| {
-            let other = scope.spawn(|| session.finish(&config, form.as_bytes(), || true));
+            let other = scope.spawn(|| session.finish(&config, form.as_bytes(), None, || true));
             match (
-                session.finish(&config, form.as_bytes(), || true),
+                session.finish(&config, form.as_bytes(), None, || true),
                 other.join().unwrap(),
             ) {
                 (Ok(result), Err(Error::Conflict(_))) | (Err(Error::Conflict(_)), Ok(result)) => {

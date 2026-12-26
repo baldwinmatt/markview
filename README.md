@@ -108,6 +108,52 @@ The default port is ephemeral. For SSH, use `--no-open` with a fixed
 `--port` and forward the same port on both sides, for example
 `ssh -L 8080:localhost:8080 user@host`.
 
+### Reviewer identity and permissions
+
+By default everyone who can write is anonymous and equal. Behind a proxy that
+signs people in and names them in a request header, such as
+[Tunnel](https://github.com/baldwinmatt/Tunnel)'s `X-Tunnel-User`, markview can
+tell reviewers apart:
+
+```sh
+markview --review --port 7878 --trust-user-header X-Tunnel-User \
+  --owner you@example.com --default-role commenter docs/
+tunnel 7878 --rewrite-host
+```
+
+| Option | Effect |
+| --- | --- |
+| `--trust-user-header <NAME>` | Take the reviewer's email from this request header. Requires `--annotate` or `--review`. |
+| `--owner <EMAIL>` | The reviewer with this email is the owner. |
+| `--default-role <ROLE>` | What other reviewers get: `viewer` (default) or `commenter`. |
+
+**Only trust a header your proxy overwrites.** markview never signs anyone in,
+so a proxy that passes a visitor's own header through lets them claim to be
+anyone.
+
+| Role | May |
+| --- | --- |
+| Viewer | Read documents and comments. |
+| Commenter | Also add comments, and edit, delete, resolve or reopen their own. |
+| Owner | Also delete, resolve or reopen any comment, and give the verdict. |
+
+Nobody can edit another author's words in the browser. A comment with no
+recorded author counts as the owner's. A role never allows more than the mode
+does.
+
+At startup markview prints an owner link. It works once and makes that browser
+the owner on `localhost`. A request with neither the header nor the owner
+cookie is read-only.
+
+Each new comment records `author`, the part of the email before `@`, and
+`author_id`, a hash of the whole email keyed with
+`~/.config/markview/identity.key` (or under `$XDG_CONFIG_HOME`). The email is
+never written to the comment file. The verdict names who gave it.
+
+With identity on, the agent API writes as `agent`: it may add comments,
+resolve any comment, and edit, delete or reopen only its own. It cannot give
+the verdict.
+
 ### Review comments
 
 ```sh

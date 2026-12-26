@@ -126,6 +126,10 @@ tunnel 7878 --rewrite-host
 | `--trust-user-header <NAME>` | Take the reviewer's email from this request header. Requires `--annotate` or `--review`. |
 | `--owner <EMAIL>` | The reviewer with this email is the owner. |
 | `--default-role <ROLE>` | What other reviewers get: `viewer` (default) or `commenter`. |
+| `--commenter <EMAIL>` | Let this reviewer comment. Repeatable. |
+| `--approver <EMAIL>` | Let this reviewer comment and give the verdict. Repeatable. An email named twice gets the higher role. |
+
+Roles are read at startup; restart the server to change them.
 
 **Only trust a header your proxy overwrites.** markview never signs anyone in,
 so a proxy that passes a visitor's own header through lets them claim to be
@@ -135,7 +139,8 @@ anyone.
 | --- | --- |
 | Viewer | Read documents and comments. |
 | Commenter | Also add comments, and edit, delete, resolve or reopen their own. |
-| Owner | Also delete, resolve or reopen any comment, and give the verdict. |
+| Approver | Also resolve or reopen any comment, and give the verdict. |
+| Owner | Also delete any comment. |
 
 Nobody can edit another author's words in the browser. A comment with no
 recorded author counts as the owner's. A role never allows more than the mode

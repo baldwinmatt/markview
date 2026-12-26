@@ -5,6 +5,7 @@
 //! it. A request without the header is the owner only if it carries the
 //! cookie that the one-time owner link hands out.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -27,6 +28,8 @@ pub struct Identity {
     owner_email: Option<String>,
     owner_name: String,
     default_role: Role,
+    /// Reviewers given a role by name, by lowercase email.
+    named: HashMap<String, Role>,
     /// Keys the hash that stands for an email in a comment file.
     hash_key: Vec<u8>,
     link_key: String,
@@ -91,6 +94,26 @@ fn email(value: &str) -> Option<String> {
             .chars()
             .any(|ch| ch.is_whitespace() || ch.is_control() || ch == ',');
     plausible.then(|| value.to_lowercase())
+}
+
+/// The roles given by name. An email listed twice gets the higher role.
+fn named_roles(options: &IdentityOptions) -> io::Result<HashMap<String, Role>> {
+    let commenters = options
+        .commenters
+        .iter()
+        .map(|value| ("--commenter", value, Role::Commenter));
+    let approvers = options
+        .approvers
+        .iter()
+        .map(|value| ("--approver", value, Role::Approver));
+    commenters
+        .chain(approvers)
+        .map(|(flag, value, role)| {
+            email(value)
+                .map(|email| (email, role))
+                .ok_or_else(|| invalid(format!("{flag}: {value:?} is not an email address")))
+        })
+        .collect()
 }
 
 fn user_config_directory() -> io::Result<PathBuf> {
@@ -171,6 +194,7 @@ impl Identity {
                 .map_or_else(|| OWNER_ID.to_owned(), display_name),
             owner_email,
             default_role,
+            named: named_roles(options)?,
             hash_key: load_hash_key()?,
             link_key,
             link_used: AtomicBool::new(false),
@@ -228,7 +252,7 @@ impl Identity {
         Actor {
             name: display_name(email),
             id,
-            role: self.default_role,
+            role: *self.named.get(email).unwrap_or(&self.default_role),
         }
     }
 
@@ -278,6 +302,7 @@ mod tests {
             owner_email: Some("own@example.test".to_owned()),
             owner_name: "own".to_owned(),
             default_role: Role::Commenter,
+            named: HashMap::new(),
             hash_key: vec![7; 32],
             link_key: "k".repeat(48),
             link_used: AtomicBool::new(false),
@@ -311,6 +336,24 @@ mod tests {
             Role::Viewer,
             "a header that is not one email must not fall back to the cookie"
         );
+    }
+
+    #[test]
+    fn a_named_role_replaces_the_default_and_the_higher_one_wins() {
+        let options = IdentityOptions {
+            commenters: vec!["a@x.test".to_owned(), "b@x.test".to_owned()],
+            approvers: vec!["B@X.test".to_owned()],
+            ..IdentityOptions::default()
+        };
+        let identity = Identity {
+            default_role: Role::Viewer,
+            named: named_roles(&options).unwrap(),
+            ..identity()
+        };
+        let role = |email| identity.actor(Some(email), None, 1).role;
+        assert_eq!(role("a@x.test"), Role::Commenter);
+        assert_eq!(role("b@x.test"), Role::Approver);
+        assert_eq!(role("c@x.test"), Role::Viewer);
     }
 
     #[test]

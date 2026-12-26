@@ -4987,7 +4987,7 @@ fn post_as(port: u16, path: &str, token: &str, header: &str, form: &str) -> Stri
 fn reviewers_are_limited_by_role_and_their_comments_carry_their_name() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("doc.md"), "# Doc\n\nalpha\n").unwrap();
-    let token = "0123456789abcdef".repeat(4);
+    let token = test_token("0123456789abcdef");
     let server = start_identity_review(dir.path(), &["--default-role", "commenter"], &token);
     let port = server.port;
     let sam = as_user("sam@example.test");

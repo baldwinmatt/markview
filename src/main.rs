@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime};
 use markview::annotations::{self, Actor};
 use markview::{
     help, percent_decode, render, repair_utf8_mojibake, Cli, FrontendRenderer, HtmlRenderer,
-    MarkdownDocument, OutputFormat, ALERT_DARK_VARIABLES, ALERT_LIGHT_VARIABLES,
+    IdentityOptions, MarkdownDocument, OutputFormat, ALERT_DARK_VARIABLES, ALERT_LIGHT_VARIABLES,
     DIFF_DARK_VARIABLES, DIFF_LIGHT_VARIABLES, THEME_DARK_VARIABLES, THEME_LIGHT_VARIABLES,
 };
 use notify::{event::ModifyKind, Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -57,12 +57,6 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
         return list_annotations(&cli.inputs, cli.include_resolved);
     }
 
-    let identity = serve_identity::Options {
-        header: cli.trust_user_header.clone(),
-        owner: cli.owner.clone(),
-        default_role: cli.default_role.clone(),
-    };
-
     if let Some(port) = cli.review {
         let (session, result) = serve_review::Session::new();
         let result = serve_markdown(
@@ -71,7 +65,7 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
             cli.recurse,
             !cli.no_open,
             true,
-            &identity,
+            &cli.identity,
             Some((session, result)),
         )?
         .expect("review session returns a verdict");
@@ -89,7 +83,14 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
         }
         let inputs = cli.inputs.iter().map(PathBuf::from).collect::<Vec<_>>();
         if cli.daemon {
-            serve_markdown_daemon(inputs, port, cli.recurse, cli.open, cli.annotate, &identity)?;
+            serve_markdown_daemon(
+                inputs,
+                port,
+                cli.recurse,
+                cli.open,
+                cli.annotate,
+                &cli.identity,
+            )?;
         } else {
             serve_markdown(
                 inputs,
@@ -97,7 +98,7 @@ fn run() -> Result<(String, ExitCode), Box<dyn std::error::Error>> {
                 cli.recurse,
                 cli.open,
                 cli.annotate,
-                &identity,
+                &cli.identity,
                 None,
             )?;
         }
@@ -416,7 +417,7 @@ fn serve_markdown(
     recurse: bool,
     open: bool,
     annotate: bool,
-    identity: &serve_identity::Options,
+    identity: &IdentityOptions,
     review: Option<(
         Arc<serve_review::Session>,
         mpsc::Receiver<io::Result<serve_review::AcceptedReview>>,
@@ -473,9 +474,8 @@ fn serve_markdown(
         println!("Serving on http://localhost:{bound_port} — press Ctrl+C to stop");
         io::stdout().flush()?;
     }
-    let owner_link = identity.map(|identity| identity.owner_link(bound_port));
-    if let Some(link) = &owner_link {
-        eprintln!("markview: owner link (works once): {link}");
+    if let Some(identity) = &identity {
+        announce_owner_link(&mut io::stderr(), identity, bound_port)?;
     }
     if api_writes {
         eprintln!("markview: API writes enabled ({})", serve_api::TOKEN_ENV);
@@ -487,7 +487,10 @@ fn serve_markdown(
     }
 
     if open {
-        let url = owner_link.unwrap_or_else(|| serve_open_url(address.port()));
+        let url = identity.map_or_else(
+            || serve_open_url(bound_port),
+            |identity| identity.owner_link(bound_port),
+        );
         if review.is_some() {
             thread::spawn(move || open_browser(&url));
         } else {
@@ -589,6 +592,18 @@ fn accept_connections(
     }
 }
 
+fn announce_owner_link(
+    output: &mut impl Write,
+    identity: &serve_identity::Identity,
+    port: u16,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "markview: owner link (works once): {}",
+        identity.owner_link(port)
+    )
+}
+
 fn open_browser(url: &str) {
     if let Err(error) = open::that(url) {
         eprintln!("markview: failed to open browser: {error}");
@@ -633,10 +648,10 @@ fn serve_markdown_daemon(
     recurse: bool,
     open: bool,
     annotate: bool,
-    identity: &serve_identity::Options,
+    identity: &IdentityOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Refused here rather than in the child, whose error only reaches its log.
-    serve_identity::Identity::new(identity)?;
+    let checked = serve_identity::Identity::new(identity)?;
     let probe = bind_serve_listener(port)?;
     // Port 0 asks the OS for any free port; the child needs the concrete one.
     let port = probe.local_addr()?.port();
@@ -652,22 +667,11 @@ fn serve_markdown_daemon(
     if annotate {
         command.arg("--annotate");
     }
-    let owner_key = identity
-        .header
-        .is_some()
-        .then(annotations::random_hex)
-        .transpose()?;
-    for (flag, value) in [
-        ("--trust-user-header", &identity.header),
-        ("--owner", &identity.owner),
-        ("--default-role", &identity.default_role),
-    ] {
-        if let Some(value) = value {
-            command.args([flag, value]);
-        }
+    for flag in identity.args() {
+        command.args(flag);
     }
-    if let Some(key) = &owner_key {
-        command.env(serve_identity::LINK_KEY_ENV, key);
+    if let Some(checked) = &checked {
+        command.env(serve_identity::LINK_KEY_ENV, checked.link_key());
     }
     for input in &inputs {
         command.arg(input);
@@ -702,8 +706,8 @@ fn serve_markdown_daemon(
         child.id(),
         log_path.display()
     );
-    if let Some(key) = owner_key {
-        println!("markview: owner link (works once): http://localhost:{port}/?owner={key}");
+    if let Some(checked) = checked {
+        announce_owner_link(&mut io::stdout(), &checked, port)?;
     }
     io::stdout().flush()?;
 
@@ -1744,7 +1748,6 @@ fn handle_connection(
         config,
         stores,
         head_only,
-        blocking_review: session.is_some(),
         request_path,
         deadline,
     };
@@ -1786,8 +1789,6 @@ struct Page<'a> {
     config: &'a ServeConfig,
     stores: &'a serve_annotations::Stores,
     head_only: bool,
-    /// Whether the server is waiting for a verdict.
-    blocking_review: bool,
     request_path: &'a str,
     deadline: std::time::Instant,
 }
@@ -1854,7 +1855,7 @@ impl Page<'_> {
             document,
             self.head_only,
             token,
-            match (self.blocking_review, &actor) {
+            match (session.blocking_review && token.is_some(), &actor) {
                 (false, _) => VerdictBar::Absent,
                 (true, Some(actor)) if !actor.can_approve() => VerdictBar::Watch,
                 (true, _) => VerdictBar::Decide,
@@ -1945,8 +1946,7 @@ fn serve_document(
     .then_some(ReviewHooks {
         nonce: nonce.as_deref(),
         token,
-        // Nothing to watch for without the means to comment or decide.
-        verdict: token.map_or(VerdictBar::Absent, |_| verdict),
+        verdict,
     });
     stores.served(&document.source_path, review.is_some());
     match render_file(config, document, review) {

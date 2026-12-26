@@ -100,6 +100,10 @@ if (!globalThis.markviewMermaidReady) {
       diagram.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(result.svg);
       diagram.alt = result.title || 'Mermaid diagram';
       diagram.style.maxWidth = '100%';
+      // Mermaid draws dark strokes on a transparent canvas, unreadable on a dark page.
+      Object.assign(diagram.style, {
+        background: '#fff', borderRadius: '8px', boxSizing: 'border-box', padding: '12px',
+      });
       diagram.setAttribute('data-markview-review-exclude', '');
       try {
         await diagram.decode();

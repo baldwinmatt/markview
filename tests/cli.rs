@@ -5124,3 +5124,38 @@ fn identity_flags_need_a_trusted_header() {
             .stderr(predicate::str::contains("require"));
     }
 }
+
+#[test]
+fn a_named_approver_gives_a_signed_verdict_and_a_named_commenter_cannot() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("doc.md"), "# Doc\n\nalpha\n").unwrap();
+    let mut server = start_identity_review(
+        dir.path(),
+        &[
+            "--commenter",
+            "sam@example.test",
+            "--approver",
+            "kim@example.test",
+        ],
+        "",
+    );
+    let port = server.port;
+    let sam = as_user("sam@example.test");
+    let kim = as_user("kim@example.test");
+    let document = http_get_local(port, "/_markview/api/v1/document?doc=%2F");
+    let summary = http_get_local(port, "/_markview/review");
+    let finish = format!(
+        "op=finish&verdict=approved&doc=%2F&source_revision={}&review_revision={}",
+        json_field(&document, "source_revision"),
+        json_field(&summary, "review_revision"),
+    );
+
+    let page_token = review_token(&get_as(port, "/", &sam));
+    let refused = post_as(port, "/_markview/review", &page_token, &sam, &finish);
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    assert!(get_as(port, "/", &kim).contains(", true);"));
+    let approved = post_as(port, "/_markview/review", &page_token, &kim, &finish);
+    assert!(approved.starts_with("HTTP/1.1 200"), "{approved}");
+    let (_, output) = wait_for_exit(&mut server);
+    assert!(output.starts_with("Review: approved by kim ("), "{output}");
+}

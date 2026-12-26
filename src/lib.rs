@@ -530,18 +530,24 @@ pub struct IdentityOptions {
     pub header: Option<String>,
     pub owner: Option<String>,
     pub default_role: Option<String>,
+    /// Reviewers named by email for a role.
+    pub commenters: Vec<String>,
+    pub approvers: Vec<String>,
 }
 
 impl IdentityOptions {
     /// The flags that parse back to these options, for `--daemon`.
     pub fn args(&self) -> impl Iterator<Item = [&str; 2]> {
-        [
+        let single = [
             ("--trust-user-header", &self.header),
             ("--owner", &self.owner),
             ("--default-role", &self.default_role),
         ]
         .into_iter()
-        .filter_map(|(flag, value)| value.as_deref().map(|value| [flag, value]))
+        .filter_map(|(flag, value)| value.as_deref().map(|value| [flag, value]));
+        let commenters = self.commenters.iter().map(|email| ["--commenter", email]);
+        let approvers = self.approvers.iter().map(|email| ["--approver", email]);
+        single.chain(commenters).chain(approvers)
     }
 }
 
@@ -593,6 +599,16 @@ impl Cli {
                 }
                 "--owner" => {
                     identity.owner = Some(args.next().ok_or(CliError::MissingValue("--owner"))?)
+                }
+                "--commenter" => {
+                    identity
+                        .commenters
+                        .push(args.next().ok_or(CliError::MissingValue("--commenter"))?);
+                }
+                "--approver" => {
+                    identity
+                        .approvers
+                        .push(args.next().ok_or(CliError::MissingValue("--approver"))?);
                 }
                 "--default-role" => {
                     identity.default_role = Some(
@@ -715,11 +731,13 @@ impl Cli {
                 "--trust-user-header requires --annotate or --review",
             ));
         }
-        if identity.header.is_none()
-            && (identity.owner.is_some() || identity.default_role.is_some())
-        {
+        let names_roles = identity.owner.is_some()
+            || identity.default_role.is_some()
+            || !identity.commenters.is_empty()
+            || !identity.approvers.is_empty();
+        if identity.header.is_none() && names_roles {
             return Err(CliError::AnnotationUsage(
-                "--owner and --default-role require --trust-user-header",
+                "--owner, --default-role, --commenter and --approver require --trust-user-header",
             ));
         }
         if include_resolved && !annotations {
@@ -817,6 +835,9 @@ Reviewer identity (with --annotate or --review):
       --owner <EMAIL>    The reviewer who is you
       --default-role <ROLE>
                          viewer (default) or commenter
+      --commenter <EMAIL>
+                         Let this reviewer comment; repeatable
+      --approver <EMAIL> Let this reviewer comment and give the verdict; repeatable
 
 Serve options:
       --annotate         Enable writing review comments from the browser. With

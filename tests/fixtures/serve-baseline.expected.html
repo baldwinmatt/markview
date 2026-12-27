@@ -428,26 +428,151 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 2rem 0; }
     border-top: 1px solid var(--rule);
   }
 }
-@media (max-width: 800px) {
+.markview-bar, .markview-scrim { display: none; }
+
+/* Phones, in either orientation. The navigation, review column and verdict stay
+   where they are in the document and are shown as bottom sheets, so rotating
+   back to a wide layout needs no script. */
+@media (max-width: 800px), (max-height: 500px) and (pointer: coarse) {
+  :root { --bar-h: 60px; }
+  body { font-size: 16px; }
+  body:has(.markview-bar) { padding-bottom: var(--bar-h); }
   .markview-shell, .markview-shell[data-nav="sidebar"] { display: block; }
-  .markview-shell > main { padding: 24px 20px 16px; }
-  .markview-footer { width: calc(100% - 40px); margin: 0 20px 32px; flex-direction: column; gap: 0.35rem; }
+  .markview-shell > main { max-width: none; padding: 16px 16px 24px; overflow-wrap: break-word; }
+  main h1 { font-size: 1.7rem; }
+  main h2 { font-size: 1.3rem; }
+  main h3 { font-size: 1.1rem; }
+  main pre { font-size: 0.8rem; }
+  main table { display: block; overflow-x: auto; }
+  .markview-footer { width: auto; margin: 0 16px 24px; flex-direction: column; gap: 0.35rem; }
   .markview-footer-meta { flex-direction: column; gap: 0.2rem; text-align: left; }
-  .markview-sidebar {
-    position: static;
-    height: auto;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    border-right: 0;
-    border-bottom: 1px solid var(--rule);
+
+  .markview-top { gap: 8px; padding: 0 12px; }
+  .markview-brand:has(+ .markview-crumb:not(:empty)) { display: none; }
+
+  .markview-bar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 12;
+    height: var(--bar-h);
+    display: flex;
+    background: var(--surface);
+    border-top: 1px solid var(--rule);
   }
-  .markview-sidebar a { max-width: 12rem; }
-  .markview-tabs { margin: 16px 20px 0; }
-  .markview-crumb { display: none; }
+  .markview-bar button {
+    flex: 1;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: 0.75rem system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .markview-bar button > span { display: block; font-size: 1.25rem; line-height: 1.4; }
+  .markview-bar button[aria-expanded="true"] { color: var(--fg); font-weight: 700; }
+  .markview-bar b {
+    display: inline-block;
+    min-width: 1.5em;
+    margin-left: 4px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .markview-bar b:empty { display: none; }
+  :root[data-markview-open] .markview-scrim { display: block; position: fixed; inset: 0; z-index: 9; background: #0007; }
+
+  .markview-shell > [data-markview-nav], .markview-shell > .markview-aside, .markview-top [data-markview-verdict] { display: none; }
+  :root[data-markview-open="files"] .markview-shell > [data-markview-nav]:not(:empty),
+  :root[data-markview-open="outline"] .markview-shell > .markview-aside,
+  :root[data-markview-open="comments"] .markview-shell > .markview-aside,
+  :root[data-markview-open="finish"] .markview-top [data-markview-verdict] {
+    display: flex;
+    position: fixed;
+    inset: auto 0 var(--bar-h);
+    z-index: 11;
+    margin: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--rule);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 30px #0005;
+  }
+
+  .markview-shell > .markview-sidebar, .markview-shell > .markview-tabs {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    height: auto;
+    max-height: 65dvh;
+    overflow-y: auto;
+    padding: 12px 8px;
+  }
+  /* The theme toggle leaves the top bar for the foot of the Files sheet. */
+  body:has([data-markview-sheet="files"]) .markview-theme { display: none; }
+  :root[data-markview-open="files"] body .markview-theme {
+    display: flex;
+    justify-content: center;
+    position: fixed;
+    inset: auto 0 var(--bar-h);
+    height: 56px;
+    align-items: center;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: var(--surface);
+  }
+  .markview-theme button { min-height: 36px; padding: 0 14px; }
+  :root[data-markview-open="files"] .markview-shell > [data-markview-nav]:not(:empty) { bottom: calc(var(--bar-h) + 56px); }
+  .markview-shell [data-markview-nav] a, .markview-nav-dir > summary, .markview-outline a {
+    flex: none;
+    max-width: none;
+    margin: 0;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    border: 0;
+    border-radius: 8px;
+  }
+  .markview-tabs a { background: none; }
+  .markview-tabs a[aria-current="page"] { background: var(--code-bg); }
+
+  :root[data-markview-open] .markview-shell > .markview-aside { flex-direction: column; height: auto; min-height: 0; max-height: 72dvh; }
+  :root[data-markview-open="comments"] .markview-shell > .markview-aside { height: 65dvh; }
+  .markview-aside-tabs { display: none; }
+
+  /* Typing: the sheet sits on the keyboard and the composer gets all of it. */
+  :root[data-markview-keyboard] .markview-bar { display: none; }
+  :root[data-markview-keyboard][data-markview-open="comments"] .markview-shell > .markview-aside {
+    bottom: var(--keyboard-h);
+    height: auto;
+    max-height: calc(var(--visible-h) - 8px);
+  }
+
+  .markview-top .markview-verdict { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 16px; }
+  .markview-top .markview-verdict strong { display: block; grid-column: 1 / -1; }
+  .markview-top .markview-verdict p { grid-column: 1 / -1; white-space: normal; font-size: 0.9rem; }
+  .markview-top .markview-verdict button { min-height: 52px; border-radius: 12px; font-size: 1rem; font-weight: 600; }
+  .markview-top .markview-verdict button[hidden] { display: none; }
+
+  .markview-review button { min-height: 40px; padding: 6px 14px; }
+  .markview-review textarea { font-size: 16px; } /* iOS zooms into smaller fields on focus */
+  /* Docked, clear of the system's own selection menu. review.js positions it inline. */
+  .markview-review-selection {
+    left: 50% !important;
+    top: auto !important;
+    bottom: calc(var(--bar-h) + 12px);
+    transform: translateX(-50%);
+    min-height: 48px;
+    padding: 0 28px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+    box-shadow: 0 6px 20px #0006;
+  }
+}
+/* No keyboard to shortcut with. */
+@media (pointer: coarse) {
+  .markview-review-shortcut-controls, .markview-review-shortcut-help { display: none !important; }
 }
 @media print {
-  .markview-top, .markview-sidebar, .markview-aside, .markview-tabs { display: none !important; }
+  .markview-top, .markview-sidebar, .markview-aside, .markview-tabs, .markview-bar, .markview-scrim { display: none !important; }
+  body { padding-bottom: 0 !important; }
   .markview-shell { display: block; }
   .markview-shell > main { max-width: none; padding: 0; }
 }
@@ -503,6 +628,8 @@ open</li>
 </span>
 </footer>
 </div>
+<div class="markview-scrim"></div>
+<nav class="markview-bar" aria-label="Panels"><button type="button" data-markview-sheet="files" aria-expanded="false"><span aria-hidden="true">&#9776;</span>Files</button></nav>
 <link rel="stylesheet" href="/_markview/copy.css?v=COPY_VERSION">
 <script src="/_markview/copy.js?v=COPY_VERSION"></script>
 
@@ -584,6 +711,49 @@ open</li>
     });
   });
   buildOutline();
+
+  // Phone layout: the thumb bar shows one panel at a time as a bottom sheet.
+  // Wide layouts ignore the attribute this sets.
+  const sheetButtons = document.querySelectorAll('[data-markview-sheet]');
+  const showSheet = (name) => {
+    if (name) document.documentElement.dataset.markviewOpen = name;
+    else delete document.documentElement.dataset.markviewOpen;
+    sheetButtons.forEach((button) => {
+      button.setAttribute('aria-expanded', String(button.dataset.markviewSheet === name));
+    });
+    if (name === 'comments' || name === 'outline') document.querySelector(`[data-markview-tab="${name}"]`)?.click();
+  };
+  sheetButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      const name = button.dataset.markviewSheet;
+      showSheet(document.documentElement.dataset.markviewOpen === name ? null : name);
+    });
+  });
+  document.querySelector('.markview-scrim')?.addEventListener('click', () => showSheet(null));
+  document.querySelectorAll('[data-markview-nav], [data-markview-outline]').forEach((list) => {
+    list.addEventListener('click', (event) => { if (event.target.closest('a')) showSheet(null); });
+  });
+  // A phone's keyboard covers fixed elements without resizing the page, so the
+  // sheet is told how much of the screen is still visible. Pinch zoom shrinks
+  // the visual viewport too, and is not a keyboard.
+  const viewport = window.visualViewport;
+  viewport?.addEventListener('resize', fitKeyboard);
+  viewport?.addEventListener('scroll', fitKeyboard);
+  function fitKeyboard() {
+    const covered = viewport.scale > 1.01 ? 0 : window.innerHeight - viewport.height - viewport.offsetTop;
+    const root = document.documentElement;
+    root.toggleAttribute('data-markview-keyboard', window.innerHeight - viewport.height > 120 && viewport.scale <= 1.01);
+    root.style.setProperty('--keyboard-h', `${Math.max(0, covered)}px`);
+    root.style.setProperty('--visible-h', `${viewport.height}px`);
+  }
+  document.addEventListener('markview-review-reveal', () => showSheet('comments'));
+  document.addEventListener('markview-review-located', () => showSheet(null));
+  document.addEventListener('markview-review-finished', () => showSheet('finish'));
+  document.addEventListener('markview-review-count', (event) => {
+    const badge = document.querySelector('[data-markview-sheet="comments"]')?.querySelector('b');
+    if (badge) badge.textContent = event.detail || '';
+  });
+
   const main = document.querySelector('main');
   const attachCodeCopy = createMarkviewCodeCopy(main);
   window.markviewAttachCodeCopy = () => attachCodeCopy(text => navigator.clipboard.writeText(text));

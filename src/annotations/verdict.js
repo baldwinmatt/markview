@@ -55,6 +55,7 @@ function createMarkviewVerdict(page, review, token, mayDecide) {
     if (completed) return;
     completed = true;
     summary = null;
+    document.dispatchEvent(new CustomEvent('markview-review-finished'));
     let seconds = 3;
     function countdown() {
       if (seconds === 0) {

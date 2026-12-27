@@ -2579,7 +2579,7 @@ fn plain_page_body(body: &str) -> String {
     )
 }
 
-const BASELINE_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 25008\r\nConnection: close";
+const BASELINE_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Length: 32797\r\nConnection: close";
 const BASELINE_BODY: &str = include_str!("fixtures/serve-baseline.expected.html");
 
 #[test]

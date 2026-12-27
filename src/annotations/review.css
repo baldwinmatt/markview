@@ -159,3 +159,12 @@ body > .markview-review {
   flex-wrap: wrap;
   gap: .4rem;
 }
+
+/* While a phone's keyboard is up, the composer gets the whole sheet. The query
+   matches the page shell's phone layout. */
+@media (max-width: 800px), (max-height: 500px) and (pointer: coarse) {
+  :root[data-markview-keyboard] .markview-aside:has(.markview-review-composer:not([hidden])) .markview-review-toolbar,
+  :root[data-markview-keyboard] .markview-aside:has(.markview-review-composer:not([hidden])) .markview-review-cards { display: none; }
+  :root[data-markview-keyboard] .markview-aside .markview-review-composer { min-height: 0; overflow-y: auto; border: 0; }
+  :root[data-markview-keyboard] .markview-review-composer blockquote { max-height: 3em; overflow: hidden; }
+}

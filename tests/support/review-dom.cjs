@@ -302,6 +302,7 @@ function createPage({revision = 'source-1', storage = new Map()} = {}) {
     document,
     window,
     URLSearchParams,
+    CustomEvent: class { constructor(type, {detail} = {}) { Object.assign(this, {type, detail}); } },
     encodeURIComponent,
     console,
     sessionStorage: {

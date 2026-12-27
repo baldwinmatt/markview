@@ -1849,3 +1849,21 @@ test('a card names its author and offers only what the server allows', async () 
   assert.deepEqual(theirs.querySelectorAll('button').map(button => button.textContent), ['Resolve']);
   assert.equal(locked.querySelectorAll('button').length, 0);
 });
+
+test('a served page tells its shell about comment counts, reveals and a finished review', async () => {
+  const page = createPage();
+  const heard = [];
+  for (const type of ['count', 'reveal', 'located', 'finished']) {
+    page.document.addEventListener('markview-review-' + type, event => heard.push([type, event.detail]));
+  }
+  page.fetch = async url => response(200, url === '/_markview/review' ? {finished: true} :
+    review('store-1', [comment('a1'), comment('a2', {status: 'resolved'})]));
+  page.loadVerdict();
+  await page.context.markviewServeReview('/doc.md', 'token', 7878, true);
+  assert.deepEqual(heard.at(-1), ['count', 1]);
+  page.document.querySelector('.markview-review-toolbar').querySelectorAll('button')
+    .find(button => button.textContent === 'Comment on document').click();
+  assert.equal(heard.at(-1)[0], 'reveal');
+  await page.window.markviewVerdict.refresh();
+  assert.ok(heard.some(([type]) => type === 'finished'));
+});

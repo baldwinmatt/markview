@@ -75,6 +75,49 @@
     });
   });
   buildOutline();
+
+  // Phone layout: the thumb bar shows one panel at a time as a bottom sheet.
+  // Wide layouts ignore the attribute this sets.
+  const sheetButtons = document.querySelectorAll('[data-markview-sheet]');
+  const showSheet = (name) => {
+    if (name) document.documentElement.dataset.markviewOpen = name;
+    else delete document.documentElement.dataset.markviewOpen;
+    sheetButtons.forEach((button) => {
+      button.setAttribute('aria-expanded', String(button.dataset.markviewSheet === name));
+    });
+    if (name === 'comments' || name === 'outline') document.querySelector(`[data-markview-tab="${name}"]`)?.click();
+  };
+  sheetButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      const name = button.dataset.markviewSheet;
+      showSheet(document.documentElement.dataset.markviewOpen === name ? null : name);
+    });
+  });
+  document.querySelector('.markview-scrim')?.addEventListener('click', () => showSheet(null));
+  document.querySelectorAll('[data-markview-nav], [data-markview-outline]').forEach((list) => {
+    list.addEventListener('click', (event) => { if (event.target.closest('a')) showSheet(null); });
+  });
+  // A phone's keyboard covers fixed elements without resizing the page, so the
+  // sheet is told how much of the screen is still visible. Pinch zoom shrinks
+  // the visual viewport too, and is not a keyboard.
+  const viewport = window.visualViewport;
+  viewport?.addEventListener('resize', fitKeyboard);
+  viewport?.addEventListener('scroll', fitKeyboard);
+  function fitKeyboard() {
+    const covered = viewport.scale > 1.01 ? 0 : window.innerHeight - viewport.height - viewport.offsetTop;
+    const root = document.documentElement;
+    root.toggleAttribute('data-markview-keyboard', window.innerHeight - viewport.height > 120 && viewport.scale <= 1.01);
+    root.style.setProperty('--keyboard-h', `${Math.max(0, covered)}px`);
+    root.style.setProperty('--visible-h', `${viewport.height}px`);
+  }
+  document.addEventListener('markview-review-reveal', () => showSheet('comments'));
+  document.addEventListener('markview-review-located', () => showSheet(null));
+  document.addEventListener('markview-review-finished', () => showSheet('finish'));
+  document.addEventListener('markview-review-count', (event) => {
+    const badge = document.querySelector('[data-markview-sheet="comments"]')?.querySelector('b');
+    if (badge) badge.textContent = event.detail || '';
+  });
+
   const main = document.querySelector('main');
   const attachCodeCopy = createMarkviewCodeCopy(main);
   window.markviewAttachCodeCopy = () => attachCodeCopy(text => navigator.clipboard.writeText(text));

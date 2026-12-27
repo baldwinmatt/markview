@@ -80,7 +80,7 @@ function markviewReviewOffsets(points, range) {
 let markviewShortcutHelpId = 0;
 
 function createMarkviewReview(root, mount, submit, {
-  reveal = () => {}, shortcuts = true, saveShortcuts = () => {}, shortcutsBlocked = () => false,
+  reveal = () => {}, located = () => {}, counted = () => {}, shortcuts = true, saveShortcuts = () => {}, shortcutsBlocked = () => false,
   copyOpen = null
 } = {}) {
   function element(tag, className, text) {
@@ -572,6 +572,7 @@ function createMarkviewReview(root, mount, submit, {
     resolvedToggle.checked = Boolean(showResolved.get(key));
     resolvedLabel.hidden = !entries.some(entry => entry.status === 'resolved');
     count.textContent = openCount + (openCount === 1 ? ' open comment' : ' open comments');
+    counted(openCount);
     const active = document.activeElement;
     const focused = active?.closest('.markview-review-card')?.dataset.annotation;
     const focusedLabel = active?.tagName === 'BUTTON' ? active.textContent : null;
@@ -596,7 +597,7 @@ function createMarkviewReview(root, mount, submit, {
       card.append(element('div', 'markview-review-label', label.join(' · ')));
       if (entry.quote) card.append(element('blockquote', '', entry.quote));
       card.append(element('p', 'markview-review-body', entry.body));
-      const navigate = () => scrollToAnnotation(card, entry);
+      const navigate = () => { if (scrollToAnnotation(card, entry)) located(); };
       card.addEventListener('click', event => { if (!event.target.closest('button')) navigate(); });
       card.addEventListener('keydown', event => { if (!event.defaultPrevented && event.target === card && event.key === 'Enter') { navigate(); event.preventDefault(); } });
       const controls = {};
@@ -669,6 +670,7 @@ function createMarkviewReview(root, mount, submit, {
       const hiddenFence = start.closest('[data-markview-mermaid-source]');
       (hiddenFence?.hidden ? hiddenFence.closest('[data-markview-mermaid-fence]') : start).scrollIntoView({block: 'center'});
     } else card.scrollIntoView({block: 'nearest'});
+    return Boolean(range);
   }
   window.addEventListener('keydown', event => {
     if (!key || panel.hidden || deleting || discarding || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
@@ -830,6 +832,10 @@ function markviewServeReview(route, token, port, blockingReview, mayDecide = tru
     // The response is the updated list, so there is nothing to fetch again.
     return data;
   }, {
+    // The page shell owns where the panel sits and listens for these.
+    reveal: () => document.dispatchEvent(new CustomEvent('markview-review-reveal')),
+    located: () => document.dispatchEvent(new CustomEvent('markview-review-located')),
+    counted: open => document.dispatchEvent(new CustomEvent('markview-review-count', {detail: open})),
     shortcuts: (() => {
       try { return localStorage.getItem('markview-single-key-shortcuts') !== 'off'; }
       catch { return true; }

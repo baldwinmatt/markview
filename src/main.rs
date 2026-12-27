@@ -2432,6 +2432,8 @@ fn inject_serve_shell(
         ""
     };
     let aside_attr = if review.is_some() { " data-aside" } else { "" };
+    let decides = review.is_some_and(|(_, hooks)| hooks.verdict == VerdictBar::Decide);
+    let bar = render_phone_bar(nav_layout(config), review.is_some(), decides);
     let html = html
         .replacen(
             "<main>",
@@ -2440,7 +2442,11 @@ fn inject_serve_shell(
             ),
             1,
         )
-        .replacen("</main>", &format!("</main>\n{footer}\n{aside}</div>"), 1);
+        .replacen(
+            "</main>",
+            &format!("</main>\n{footer}\n{aside}</div>{bar}"),
+            1,
+        );
     let (html, hooks) = if let Some((revision, hooks)) = review {
         let html = html.replacen(
             "<main>",
@@ -2473,6 +2479,34 @@ fn inject_serve_shell(
         1,
     );
     html.replace("</body>", &format!("{copy}\n{hooks}\n{script}\n</body>"))
+}
+
+/// The thumb bar that opens each panel as a bottom sheet on a phone. A page
+/// with nothing to open has none.
+fn render_phone_bar(layout: NavLayout, has_review: bool, decides: bool) -> String {
+    let sheets = [
+        (layout != NavLayout::Empty, "files", "&#9776;", "Files"),
+        (has_review, "outline", "&#182;", "Outline"),
+        (has_review, "comments", "&#9998;", "Comments<b></b>"),
+        (decides, "finish", "&#10003;", "Finish"),
+    ];
+    let buttons: String = sheets
+        .into_iter()
+        .filter(|(present, ..)| *present)
+        .map(|(_, sheet, icon, label)| {
+            format!(
+                r#"<button type="button" data-markview-sheet="{sheet}" aria-expanded="false"><span aria-hidden="true">{icon}</span>{label}</button>"#
+            )
+        })
+        .collect();
+    if buttons.is_empty() {
+        return String::new();
+    }
+    format!(
+        r#"
+<div class="markview-scrim"></div>
+<nav class="markview-bar" aria-label="Panels">{buttons}</nav>"#
+    )
 }
 
 fn file_mtime(path: &Path) -> Option<SystemTime> {

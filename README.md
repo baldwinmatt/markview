@@ -313,7 +313,7 @@ Run `markview --help` or `markview-gui --help` for the same option summary in th
 - Fast enough for local viewing: the terminal renderer is single-pass, and the GUI uses the OS web engine instead of embedding a browser runtime.
 - Local app bundle: `packaging/macos/bundle.sh` wraps the Cargo-built GUI binary in `target/macos/Markview.app` with app metadata, a small icon, and Markdown document registration.
 - Local packaging: `make package-macos` creates `target/dist/markview-<version>-macos.zip` from a release app bundle.
-- CI-ready: GitHub Actions runs formatting, clippy, CLI/core tests, and macOS GUI feature checks.
+- CI-ready: GitHub Actions runs formatting, clippy, and CLI/core tests. The macOS GUI is not built in CI; run `make test` on a Mac after changing it.
 - Release-ready: pushing a `v*` tag packages the macOS app and publishes a GitHub release with the zip attached.
 - Tested: terminal rendering, HTML rendering, app tab/refresh state, CLI behavior, and frontend substitution are covered by unit and integration tests.
 

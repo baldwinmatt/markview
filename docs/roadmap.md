@@ -42,7 +42,7 @@ Markview is a small, fast, local-first Markdown viewer written in Rust. The proj
 
 - [x] Stabilize renderer and frontend boundaries for alternate frontend engines.
 - [x] Document architecture, renderer traits, GUI event flow, persistence, and release process.
-- [x] Add CI for the test/build matrix: CLI tests, GUI feature build on macOS, formatting, and clippy.
+- [x] Add CI for the test/build matrix: CLI tests, formatting, and clippy.
 - [x] Publish GitHub releases once packaging is stable.
 
 ## v1.1: Editing

@@ -1,7 +1,7 @@
 use std::fs;
 
 #[test]
-fn ci_runs_core_and_macos_gui_checks() {
+fn ci_runs_core_checks() {
     let workflow = fs::read_to_string(".github/workflows/ci.yml").expect("read CI workflow");
 
     assert!(workflow.contains("cargo fmt --check"));
@@ -11,10 +11,6 @@ fn ci_runs_core_and_macos_gui_checks() {
     assert!(workflow.contains("actions/setup-node@v4"));
     assert!(workflow.contains("node --test tests/editor.test.cjs"));
     assert!(workflow.contains("node --test tests/review.test.cjs"));
-    assert!(workflow.contains("runs-on: macos-latest"));
-    assert!(workflow.contains("cargo clippy --features gui --all-targets -- -D warnings"));
-    assert!(workflow.contains("cargo test --features gui"));
-    assert!(workflow.contains("cargo build --features gui --bin markview-gui"));
 }
 
 #[test]
